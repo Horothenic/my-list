@@ -8,6 +8,7 @@ import {
   driveNeedsSignIn,
   driveSignInCancelled,
   driveTokenForSave,
+  ensureDriveToken,
   loadGoogleIdentity,
   openDriveList,
   requestDriveToken,
@@ -203,7 +204,7 @@ export function App() {
   const connectingRef = useRef(false)
   const connectGen = useRef(0)
   const refreshingRef = useRef(false)
-  const refreshFromSourceRef = useRef<(manual: boolean) => Promise<void>>(async () => {})
+  const refreshFromSourceRef = useRef<(manual: boolean, retrySignIn?: boolean) => Promise<void>>(async () => {})
   const editorRef = useRef<Draft | null>(null)
   const pullRef = useRef<{ pane: Pane; id: number; y: number; pulling: boolean } | null>(null)
   const suppressClickRef = useRef(false)
@@ -289,15 +290,15 @@ export function App() {
     conflictRef.current = sync.kind === "conflict"
     if (sync.kind === "opened") {
       driveBaseRef.current = sync.base
-      lastSent.current = sync.base
       showDocument(sync.document)
+      lastSent.current = serializeList(listDocument())
       setDriveBanner(null)
       void saveDriveSynced(sync.document, sync.link, sync.base)
       return
     }
     if (sync.kind === "in-sync") {
       driveBaseRef.current = sync.base
-      lastSent.current = sync.base
+      lastSent.current = serializeList(listDocument())
       setDriveBanner(null)
       void saveDriveSynced(browserDoc, sync.link, sync.base)
       return
@@ -308,7 +309,7 @@ export function App() {
     setDriveBanner({ kind: "conflict", message: "This browser and Google Drive both have changes." })
   }
 
-  async function refreshFromSource(manual: boolean) {
+  async function refreshFromSource(manual: boolean, retrySignIn = manual) {
     if (refreshingRef.current || connectingRef.current || conflictRef.current || editorRef.current) return
     const currentText = serializeList(listDocument())
     if (lastSent.current !== null && currentText !== lastSent.current) return
@@ -316,12 +317,17 @@ export function App() {
     if (manual) setRefreshing(true)
     try {
       if (sourceRef.current === "drive") {
-        const link = driveFileRef.current
-        const token = currentDriveToken()
-        if (!link || !token || sourceRef.current !== "drive" || editorRef.current) return
+        const token = await ensureDriveToken(retrySignIn)
+        if (!token || sourceRef.current !== "drive" || editorRef.current) {
+          if (sourceRef.current === "drive" && !token && retrySignIn) {
+            setDriveSignedIn(false)
+            setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+          }
+          return
+        }
         const doc = listDocument()
         const started = serializeList(doc)
-        const sync = await openDriveList(token, doc, link, driveBaseRef.current)
+        const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
         if (sourceRef.current !== "drive" || editorRef.current || conflictRef.current) return
         if (serializeList(listDocument()) !== started) return
         applyDriveSync(sync, doc)
@@ -382,14 +388,11 @@ export function App() {
     loadLocal(fallback)
       .then(async (snapshot) => {
         if (cancel) return
-        lastSent.current = serializeList(snapshot.document)
         sourceRef.current = snapshot.source
         driveFileRef.current = snapshot.driveFile
         driveBaseRef.current = snapshot.driveBase
-        dailiesRef.current = snapshot.document.dailies
-        todosRef.current = snapshot.document.todos.filter((item) => todoStillKept(item, today))
-        tagsRef.current = catalogTags(snapshot.document)
         showDocument(snapshot.document)
+        lastSent.current = serializeList(listDocument())
         setFileName(snapshot.fileName)
         setNeedsPermission(snapshot.needsPermission)
         setSource(snapshot.source)
@@ -403,13 +406,18 @@ export function App() {
         const gen = ++connectGen.current
         connectingRef.current = true
         try {
-          let token = currentDriveToken()
-          if (!token) token = await requestDriveToken("")
+          const token = await ensureDriveToken(true)
           if (cancel || connectGen.current !== gen) return
+          if (!token) {
+            setDriveSignedIn(false)
+            setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+            return
+          }
           setDriveSignedIn(true)
-          const saved = snapshot.document
-          const sync = await openDriveList(token, saved, snapshot.driveFile, snapshot.driveBase)
+          const saved = listDocument()
+          const sync = await openDriveList(token, saved, snapshot.driveFile, snapshot.driveBase, today)
           if (cancel || connectGen.current !== gen || sourceRef.current !== "drive") return
+          if (serializeList(listDocument()) !== serializeList(saved)) return
           applyDriveSync(sync, saved)
           if (
             sync.kind === "opened" &&
@@ -420,12 +428,13 @@ export function App() {
           }
         } catch (error) {
           if (cancel || connectGen.current !== gen) return
-          if (currentDriveToken() && !driveNeedsSignIn(error)) {
-            setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not open Google Drive.") })
+          if (driveNeedsSignIn(error) || !currentDriveToken()) {
+            clearDriveToken()
+            setDriveSignedIn(false)
+            setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
             return
           }
-          clearDriveToken()
-          setDriveSignedIn(false)
+          setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not open Google Drive.") })
         } finally {
           if (connectGen.current === gen) connectingRef.current = false
         }
@@ -571,19 +580,27 @@ export function App() {
       if (document.visibilityState !== "visible") return
       void refreshFromSourceRef.current(false)
     }
+    const onPageShow = () => {
+      void refreshFromSourceRef.current(false, true)
+    }
     const timer = window.setInterval(update, REFRESH_EVERY_MS)
     document.addEventListener("visibilitychange", update)
+    window.addEventListener("pageshow", onPageShow)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", update)
+      window.removeEventListener("pageshow", onPageShow)
     }
   }, [loaded])
 
   function showDocument(doc: ListDocument) {
     const nextTags = catalogTags(doc)
+    const nextTodos = doc.todos.filter((item) => todoStillKept(item, today))
+    dailiesRef.current = doc.dailies
+    todosRef.current = nextTodos
     tagsRef.current = nextTags
     setDailies(doc.dailies)
-    setTodos(doc.todos.filter((item) => todoStillKept(item, today)))
+    setTodos(nextTodos)
     setTags(nextTags)
   }
 
@@ -632,7 +649,7 @@ export function App() {
       if (connectGen.current !== gen) return
       setDriveSignedIn(true)
       const doc = listDocument()
-      const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current)
+      const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
       if (connectGen.current !== gen) return
       sourceRef.current = "drive"
       setSource("drive")

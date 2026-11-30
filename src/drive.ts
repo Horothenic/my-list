@@ -1,5 +1,6 @@
 import { parseListDocument, serializeList, type ListDocument } from "./document"
 import { keepEmptyList } from "./localStore"
+import { todoStillKept } from "./model"
 
 const SCOPE = "https://www.googleapis.com/auth/drive.file"
 const FILE_NAME = "my-list.json"
@@ -48,6 +49,7 @@ const TOKEN_KEY = "my-list-drive-token"
 
 let scriptPromise: Promise<void> | null = null
 let cachedToken: CachedToken | null = null
+let silentBlocked = false
 
 export function googleClientId(): string {
   return import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ""
@@ -61,11 +63,30 @@ function hasItems(doc: ListDocument): boolean {
   return doc.dailies.length > 0 || doc.todos.length > 0
 }
 
-export function decideSync(currentText: string, driveText: string, base: string | null): "same" | "upload" | "download" | "conflict" {
-  if (driveText === currentText) return "same"
-  if (base === null || currentText === base) return "download"
-  if (driveText === base) return "upload"
+export function decideSync(
+  currentText: string,
+  driveText: string,
+  base: string | null,
+  today: string,
+): "same" | "upload" | "download" | "conflict" {
+  const current = comparable(currentText, today) ?? currentText
+  const drive = comparable(driveText, today) ?? driveText
+  const synced = base === null ? null : (comparable(base, today) ?? base)
+  if (drive === current) return "same"
+  if (synced === null || current === synced) return "download"
+  if (drive === synced) return "upload"
   return "conflict"
+}
+
+function comparable(text: string, today: string): string | null {
+  const doc = parseListDocument(text)
+  if (!doc) return null
+  return serializeList({
+    version: 1,
+    dailies: doc.dailies,
+    todos: doc.todos.filter((item) => todoStillKept(item, today)),
+    tags: doc.tags,
+  })
 }
 
 const SIGN_IN_ERRORS = new Set([
@@ -110,7 +131,7 @@ export function currentDriveToken(): string | null {
   if (!cachedToken) return null
   if (Date.now() >= cachedToken.expiresAt) {
     cachedToken = null
-    sessionStorage.removeItem(TOKEN_KEY)
+    forgetStoredToken()
     return null
   }
   return cachedToken.value
@@ -119,22 +140,46 @@ export function currentDriveToken(): string | null {
 export function clearDriveToken() {
   const value = currentDriveToken()
   cachedToken = null
-  sessionStorage.removeItem(TOKEN_KEY)
+  silentBlocked = false
+  forgetStoredToken()
   if (value && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(value)
 }
 
-function rememberToken(token: CachedToken) {
-  cachedToken = token
+export async function ensureDriveToken(retry = false): Promise<string | null> {
+  const existing = currentDriveToken()
+  if (existing) return existing
+  if (!driveConfigured() || (silentBlocked && !retry)) return null
   try {
-    sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token))
+    return await requestDriveToken("")
+  } catch (error) {
+    if (driveNeedsSignIn(error)) silentBlocked = true
+    return null
+  }
+}
+
+function rememberToken(token: CachedToken) {
+  silentBlocked = false
+  cachedToken = token
+  const raw = JSON.stringify(token)
+  try {
+    localStorage.setItem(TOKEN_KEY, raw)
   } catch {
     // The token still works for this page load.
+  }
+  try {
+    sessionStorage.setItem(TOKEN_KEY, raw)
+  } catch {
+    // A private window can block storage.
   }
 }
 
 function readStoredToken(): CachedToken | null {
+  return readTokenStore(localStorage) ?? readTokenStore(sessionStorage)
+}
+
+function readTokenStore(store: Storage): CachedToken | null {
   try {
-    const raw = sessionStorage.getItem(TOKEN_KEY)
+    const raw = store.getItem(TOKEN_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as { value?: unknown; expiresAt?: unknown }
     if (typeof parsed.value !== "string" || typeof parsed.expiresAt !== "number") return null
@@ -142,6 +187,19 @@ function readStoredToken(): CachedToken | null {
     return { value: parsed.value, expiresAt: parsed.expiresAt }
   } catch {
     return null
+  }
+}
+
+function forgetStoredToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage can be blocked in a private window.
+  }
+  try {
+    sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage can be blocked in a private window.
   }
 }
 
@@ -230,7 +288,13 @@ async function earlierList(token: string, id: string): Promise<ListDocument | nu
   return null
 }
 
-export async function openDriveList(token: string, current: ListDocument, link: DriveLink | null, base: string | null): Promise<DriveSync> {
+export async function openDriveList(
+  token: string,
+  current: ListDocument,
+  link: DriveLink | null,
+  base: string | null,
+  today: string,
+): Promise<DriveSync> {
   const currentText = serializeList(current)
   let resolved = link ? await getDriveFile(token, link.id) : null
   if (!resolved) resolved = await findDriveFile(token)
@@ -248,7 +312,7 @@ export async function openDriveList(token: string, current: ListDocument, link: 
       return { kind: "opened", link: resolved, document: earlier, base: serializeList(earlier) }
     }
   }
-  const decision = decideSync(currentText, driveText, base)
+  const decision = decideSync(currentText, driveText, base, today)
   if (decision === "upload") {
     const currentDoc = parseListDocument(currentText)
     if (currentDoc && !hasItems(currentDoc) && hasItems(document)) {
