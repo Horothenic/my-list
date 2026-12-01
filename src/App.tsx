@@ -362,7 +362,10 @@ export function App() {
       }
     } finally {
       refreshingRef.current = false
-      if (manual) setRefreshing(false)
+      if (manual) {
+        setRefreshing(false)
+        setPullPane(null)
+      }
     }
   }
   refreshFromSourceRef.current = refreshFromSource
@@ -1203,38 +1206,42 @@ export function App() {
     editorPopup.finish()
   }
 
-  function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.button !== 0 || event.currentTarget.scrollTop > 2) return
-    pullRef.current = { pane: which, id: event.pointerId, y: event.clientY, pulling: false }
+  function beginPull(which: Pane, id: number, y: number, scrollTop: number) {
+    if (scrollTop > 2) return
+    pullRef.current = { pane: which, id, y, pulling: false }
   }
 
-  function movePull(event: ReactPointerEvent<HTMLUListElement>) {
+  function dragPull(id: number, y: number, scrollTop: number, list: HTMLUListElement, pointerId?: number) {
     const pullState = pullRef.current
-    if (!pullState || pullState.id !== event.pointerId) return
-    if (event.currentTarget.scrollTop > 2 && !pullState.pulling) {
+    if (!pullState || pullState.id !== id) return false
+    if (scrollTop > 2 && !pullState.pulling) {
       pullRef.current = null
       setPull(0)
-      return
+      setPullPane(null)
+      return false
     }
-    const distance = event.clientY - pullState.y
-    if (distance < 8) return
+    const distance = y - pullState.y
+    if (distance < 8) return false
     if (!pullState.pulling) {
       pullState.pulling = true
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      } catch {
-        /* The pointer can already be gone. The gesture still finishes on pointerup. */
+      if (pointerId !== undefined) {
+        try {
+          list.setPointerCapture(pointerId)
+        } catch {
+          /* The pointer can already be gone. The gesture still finishes on pointerup. */
+        }
       }
       setPullPane(pullState.pane)
     }
-    setPull(Math.min(64, distance))
+    setPull(Math.min(72, distance))
+    return true
   }
 
-  function endPull(event: ReactPointerEvent<HTMLUListElement>) {
+  function finishPull(id: number, y: number) {
     const pullState = pullRef.current
-    if (!pullState || pullState.id !== event.pointerId) return
+    if (!pullState || pullState.id !== id) return
     pullRef.current = null
-    const distance = event.clientY - pullState.y
+    const distance = y - pullState.y
     if (pullState.pulling) {
       suppressClickRef.current = true
       window.setTimeout(() => {
@@ -1242,8 +1249,76 @@ export function App() {
       }, 400)
     }
     setPull(0)
-    if (pullState.pulling && distance >= 48) void refreshFromSource(true)
+    if (pullState.pulling && distance >= 48) {
+      setPullPane(pullState.pane)
+      void refreshFromSourceRef.current(true)
+      return
+    }
+    setPullPane(null)
   }
+
+  function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch" || event.button !== 0) return
+    beginPull(which, event.pointerId, event.clientY, event.currentTarget.scrollTop)
+  }
+
+  function movePull(event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch") return
+    dragPull(event.pointerId, event.clientY, event.currentTarget.scrollTop, event.currentTarget, event.pointerId)
+  }
+
+  function endPull(event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch") return
+    finishPull(event.pointerId, event.clientY)
+  }
+
+  const pullGesture = useRef({
+    begin: beginPull,
+    drag: dragPull,
+    finish: finishPull,
+  })
+  pullGesture.current = { begin: beginPull, drag: dragPull, finish: finishPull }
+
+  useEffect(() => {
+    if (!loaded) return
+    const cleanups: Array<() => void> = []
+    const bind = (list: HTMLUListElement | null, which: Pane) => {
+      if (!list) return
+      const onStart = (event: TouchEvent) => {
+        if (event.touches.length !== 1) return
+        pullGesture.current.begin(which, event.touches[0].identifier, event.touches[0].clientY, list.scrollTop)
+      }
+      const onMove = (event: TouchEvent) => {
+        const pullState = pullRef.current
+        if (!pullState || pullState.pane !== which || event.touches.length !== 1) return
+        const touch = event.touches[0]
+        if (touch.identifier !== pullState.id) return
+        if (pullGesture.current.drag(touch.identifier, touch.clientY, list.scrollTop, list)) event.preventDefault()
+      }
+      const onEnd = (event: TouchEvent) => {
+        const pullState = pullRef.current
+        if (!pullState || pullState.pane !== which) return
+        const touch = event.changedTouches[0]
+        if (!touch || touch.identifier !== pullState.id) return
+        pullGesture.current.finish(touch.identifier, touch.clientY)
+      }
+      list.addEventListener("touchstart", onStart, { passive: true })
+      list.addEventListener("touchmove", onMove, { passive: false })
+      list.addEventListener("touchend", onEnd)
+      list.addEventListener("touchcancel", onEnd)
+      cleanups.push(() => {
+        list.removeEventListener("touchstart", onStart)
+        list.removeEventListener("touchmove", onMove)
+        list.removeEventListener("touchend", onEnd)
+        list.removeEventListener("touchcancel", onEnd)
+      })
+    }
+    bind(dailiesRowsRef.current, "dailies")
+    bind(todosRowsRef.current, "todos")
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [loaded, pane])
 
   function ignorePullClick(event: ReactMouseEvent) {
     if (!suppressClickRef.current) return
@@ -1257,7 +1332,7 @@ export function App() {
     if (!active) return null
     const label = refreshing ? "Updating…" : pull >= 48 ? "Release to update" : "Pull to update"
     return (
-      <div className="refresh" style={{ height: refreshing ? 32 : pull }} aria-live="polite">
+      <div className={refreshing || pull >= 48 ? "refresh ready" : "refresh"} style={{ height: refreshing ? 36 : Math.max(pull, 1) }} aria-live="polite">
         <span>{label}</span>
       </div>
     )
