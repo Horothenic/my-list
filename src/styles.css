@@ -462,6 +462,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   flex: none;
   border-bottom: 1px solid var(--line);
   background: var(--bar);
+  box-sizing: border-box;
 }
 
 .daily-board {
@@ -469,6 +470,18 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
+}
+
+.todo-board {
+  display: flex;
+  align-items: stretch;
+}
+
+@media (min-width: 761px) {
+  .daily-board,
+  .todo-board {
+    height: 68px;
+  }
 }
 
 .board-ring {
@@ -554,15 +567,22 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
-  padding: 12px 14px;
+  padding: 8px 14px;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  align-items: stretch;
 }
 
 .board-ramp-cell {
-  padding: 8px 6px;
+  padding: 6px;
   border-radius: 8px;
   background: var(--bg);
   border: 1px solid var(--line);
   text-align: center;
+  display: grid;
+  align-content: center;
+  min-height: 0;
 }
 
 .board-ramp-cell b {
