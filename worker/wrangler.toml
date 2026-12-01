@@ -4,8 +4,8 @@ compatibility_date = "2025-11-01"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
-preview_id = "REPLACE_WITH_KV_PREVIEW_ID"
+id = "a0d2bf8e4d364fe299c20a061c84d4d3"
+preview_id = "b1eb7f5913cf43e787971cb3d8290d59"
 
 [vars]
 ALLOWED_ORIGINS = "http://127.0.0.1:5173,http://localhost:5173,https://mylist.horothenic.com"
