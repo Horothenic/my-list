@@ -1013,6 +1013,11 @@ button.item {
   .vdiv, .pane-head, .toolbar-date.long { display: none; }
   .toolbar-date.short { display: inline; }
   .segment { display: flex; margin: 12px 16px 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .board {
+    margin: 12px 16px 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
   .seg {
     flex: 1;
     height: 36px;
@@ -1046,8 +1051,8 @@ button.item {
     background: var(--muted);
     color: var(--bg);
   }
-  .daily-board { padding: 12px 16px; }
-  .todo-board .board-ramp { padding: 12px 16px; }
+  .daily-board { padding: 12px 14px; }
+  .todo-board .board-ramp { padding: 12px 14px; }
   .phone-bar {
     display: flex;
     align-items: center;
