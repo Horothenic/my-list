@@ -62,6 +62,8 @@ import {
   type Todo,
   type TodoFilter,
 } from "./model"
+import { dailyBoardStats, todoDueRamp } from "./boards"
+import { DailyBoard, TodoBoard } from "./SectionBoards"
 import { sampleDailies, sampleTodos } from "./sample"
 import { accentPaint, rememberColors, rememberTheme, storedColors, storedTheme, surfacePaint, type CustomColors, type ThemeName } from "./theme"
 
@@ -1249,6 +1251,8 @@ export function App() {
   const markerColors = theme === "custom" ? { waiting: colors.waiting, today: colors.today, late: colors.late } : undefined
   const shownDailies = visibleDailies(dailies, dailyFilter, today).filter((item) => matchesTags(item, selectedTags))
   const shownTodos = visibleTodos(todos, todoFilter, today).filter((item) => matchesTags(item, selectedTags))
+  const dailiesBoard = dailyBoardStats(dailies, today)
+  const todosRamp = todoDueRamp(todos, today)
   const localDetail = needsPermission
     ? "This file needs permission to save."
     : fileName
@@ -1334,6 +1338,7 @@ export function App() {
           onClick={() => setPane("dailies")}
         >
           Dailies
+          {dailiesBoard.open > 0 && <span className="seg-badge">{dailiesBoard.open}</span>}
         </button>
         <button
           type="button"
@@ -1341,6 +1346,7 @@ export function App() {
           onClick={() => setPane("todos")}
         >
           Todos
+          {todosRamp.dueNow > 0 && <span className="seg-badge">{todosRamp.dueNow}</span>}
         </button>
       </div>
 
@@ -1349,6 +1355,7 @@ export function App() {
           <div className="pane-head">
             <h1>Dailies</h1>
           </div>
+          <DailyBoard stats={dailiesBoard} />
           {refreshBar("dailies")}
           <ul
             ref={dailiesRowsRef}
@@ -1415,6 +1422,7 @@ export function App() {
           <div className="pane-head">
             <h1>Todos</h1>
           </div>
+          <TodoBoard ramp={todosRamp} />
           {refreshBar("todos")}
           <ul
             ref={todosRowsRef}
