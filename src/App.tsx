@@ -1249,6 +1249,8 @@ export function App() {
     if (distance < 8) return false
     if (!pullState.pulling) {
       pullState.pulling = true
+      const active = document.activeElement
+      if (active instanceof HTMLElement) active.blur()
       if (pointerId !== undefined) {
         try {
           list.setPointerCapture(pointerId)
