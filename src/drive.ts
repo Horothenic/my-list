@@ -47,9 +47,14 @@ type CachedToken = { value: string; expiresAt: number }
 
 const TOKEN_KEY = "my-list-drive-token"
 
+const SILENT_TIMEOUT_MS = 20_000
+const SILENT_COOLDOWN_MS = 60_000
+const TOKEN_REFRESH_MS = 5 * 60_000
+
 let scriptPromise: Promise<void> | null = null
 let cachedToken: CachedToken | null = null
-let silentBlocked = false
+let silentBlockedUntil = 0
+let renewPromise: Promise<string | null> | null = null
 
 export function googleClientId(): string {
   return import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ""
@@ -137,28 +142,42 @@ export function currentDriveToken(): string | null {
   return cachedToken.value
 }
 
+export function driveTokenFresh(): boolean {
+  if (!cachedToken) cachedToken = readStoredToken()
+  if (!cachedToken) return false
+  return cachedToken.expiresAt - Date.now() > TOKEN_REFRESH_MS
+}
+
 export function clearDriveToken() {
   const value = currentDriveToken()
   cachedToken = null
-  silentBlocked = false
+  silentBlockedUntil = 0
+  renewPromise = null
   forgetStoredToken()
   if (value && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(value)
 }
 
 export async function ensureDriveToken(retry = false): Promise<string | null> {
   const existing = currentDriveToken()
-  if (existing) return existing
-  if (!driveConfigured() || (silentBlocked && !retry)) return null
-  try {
-    return await requestDriveToken("")
-  } catch (error) {
-    if (driveNeedsSignIn(error)) silentBlocked = true
-    return null
-  }
+  if (existing && (driveTokenFresh() || !retry)) return existing
+  if (!driveConfigured()) return null
+  if (!retry && Date.now() < silentBlockedUntil) return existing
+  if (renewPromise) return renewPromise
+  renewPromise = (async () => {
+    try {
+      return await requestDriveToken("")
+    } catch (error) {
+      if (driveNeedsSignIn(error)) silentBlockedUntil = Date.now() + SILENT_COOLDOWN_MS
+      return currentDriveToken()
+    } finally {
+      renewPromise = null
+    }
+  })()
+  return renewPromise
 }
 
 function rememberToken(token: CachedToken) {
-  silentBlocked = false
+  silentBlockedUntil = 0
   cachedToken = token
   const raw = JSON.stringify(token)
   try {
@@ -234,7 +253,7 @@ export function requestDriveToken(prompt: "" | "select_account"): Promise<string
         client.requestAccessToken({ prompt })
       }),
   )
-  return prompt === "" ? withTimeout(pending, 8000) : pending
+  return prompt === "" ? withTimeout(pending, SILENT_TIMEOUT_MS) : pending
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -254,14 +273,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export async function driveTokenForSave(): Promise<string | null> {
-  const existing = currentDriveToken()
-  if (existing) return existing
-  if (!driveConfigured()) return null
-  try {
-    return await requestDriveToken("")
-  } catch {
-    return null
-  }
+  return ensureDriveToken(true)
 }
 
 async function earlierList(token: string, id: string): Promise<ListDocument | null> {

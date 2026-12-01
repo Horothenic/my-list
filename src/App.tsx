@@ -7,6 +7,7 @@ import {
   driveConfigured,
   driveNeedsSignIn,
   driveSignInCancelled,
+  driveTokenFresh,
   driveTokenForSave,
   ensureDriveToken,
   loadGoogleIdentity,
@@ -312,7 +313,9 @@ export function App() {
   async function refreshFromSource(manual: boolean, retrySignIn = manual) {
     if (refreshingRef.current || connectingRef.current || conflictRef.current || editorRef.current) return
     const currentText = serializeList(listDocument())
-    if (lastSent.current !== null && currentText !== lastSent.current) return
+    const dirty = lastSent.current !== null && currentText !== lastSent.current
+    // A failed Drive sign-in leaves local edits unsaved. Still pull so the page can catch up after sleep.
+    if (dirty && !manual && (sourceRef.current !== "drive" || currentDriveToken())) return
     refreshingRef.current = true
     if (manual) setRefreshing(true)
     try {
@@ -325,6 +328,7 @@ export function App() {
           }
           return
         }
+        setDriveSignedIn(true)
         const doc = listDocument()
         const started = serializeList(doc)
         const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
@@ -340,14 +344,18 @@ export function App() {
         return
       }
       const latest = serializeList(listDocument())
-      if (lastSent.current !== null && latest !== lastSent.current) return
+      if (!manual && lastSent.current !== null && latest !== lastSent.current) return
       const text = serializeList(fresh.document)
       if (text === latest) return
       await persistLocal(fresh.document)
       lastSent.current = text
       showDocument(fresh.document)
     } catch (error) {
-      if (manual && sourceRef.current === "drive" && currentDriveToken() && !driveNeedsSignIn(error)) {
+      if (sourceRef.current === "drive" && driveNeedsSignIn(error)) {
+        clearDriveToken()
+        setDriveSignedIn(false)
+        if (retrySignIn || manual) setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+      } else if ((manual || retrySignIn) && sourceRef.current === "drive" && currentDriveToken()) {
         setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not update from Google Drive.") })
       } else if (manual && sourceRef.current === "local") {
         setStorageNote("Could not update the list.")
@@ -576,20 +584,29 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return
-    const update = () => {
+    let focusTimer = 0
+    const softRefresh = () => {
       if (document.visibilityState !== "visible") return
-      void refreshFromSourceRef.current(false)
+      void refreshFromSourceRef.current(false, !driveTokenFresh())
     }
-    const onPageShow = () => {
+    const wakeRefresh = () => {
+      if (document.visibilityState !== "visible") return
       void refreshFromSourceRef.current(false, true)
     }
-    const timer = window.setInterval(update, REFRESH_EVERY_MS)
-    document.addEventListener("visibilitychange", update)
-    window.addEventListener("pageshow", onPageShow)
+    const onFocus = () => {
+      window.clearTimeout(focusTimer)
+      focusTimer = window.setTimeout(wakeRefresh, 50)
+    }
+    const timer = window.setInterval(softRefresh, REFRESH_EVERY_MS)
+    document.addEventListener("visibilitychange", wakeRefresh)
+    window.addEventListener("pageshow", wakeRefresh)
+    window.addEventListener("focus", onFocus)
     return () => {
       window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", update)
-      window.removeEventListener("pageshow", onPageShow)
+      window.clearTimeout(focusTimer)
+      document.removeEventListener("visibilitychange", wakeRefresh)
+      window.removeEventListener("pageshow", wakeRefresh)
+      window.removeEventListener("focus", onFocus)
     }
   }, [loaded])
 
@@ -1187,15 +1204,15 @@ export function App() {
   }
 
   function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.button !== 0 || event.currentTarget.scrollTop > 0) return
+    if (event.button !== 0 || event.currentTarget.scrollTop > 2) return
     pullRef.current = { pane: which, id: event.pointerId, y: event.clientY, pulling: false }
   }
 
   function movePull(event: ReactPointerEvent<HTMLUListElement>) {
     const pullState = pullRef.current
     if (!pullState || pullState.id !== event.pointerId) return
-    if (event.currentTarget.scrollTop > 0) {
-      pullState.pulling = false
+    if (event.currentTarget.scrollTop > 2 && !pullState.pulling) {
+      pullRef.current = null
       setPull(0)
       return
     }

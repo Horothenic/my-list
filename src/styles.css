@@ -450,7 +450,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   background: var(--bg);
 }
 
