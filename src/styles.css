@@ -670,7 +670,14 @@ button.item {
   cursor: pointer;
 }
 
-.rows > li:hover { background: var(--row); }
+@media (hover: hover) and (pointer: fine) {
+  .rows > li:hover { background: var(--row); }
+}
+
+.rows > li,
+.rows > li button {
+  -webkit-tap-highlight-color: transparent;
+}
 
 .marker {
   width: 8px;
