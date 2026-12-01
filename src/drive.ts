@@ -46,6 +46,7 @@ declare global {
 type CachedToken = { value: string; expiresAt: number }
 
 const TOKEN_KEY = "my-list-drive-token"
+const SESSION_KEY = "my-list-drive-session"
 
 const SILENT_TIMEOUT_MS = 20_000
 const SILENT_COOLDOWN_MS = 60_000
@@ -60,8 +61,27 @@ export function googleClientId(): string {
   return import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ""
 }
 
+export function authUrl(): string {
+  return import.meta.env.VITE_AUTH_URL?.trim().replace(/\/$/, "") ?? ""
+}
+
 export function driveConfigured(): boolean {
-  return googleClientId() !== ""
+  return authUrl() !== "" || googleClientId() !== ""
+}
+
+export function claimDriveSessionFromUrl() {
+  try {
+    const url = new URL(window.location.href)
+    const session = url.searchParams.get("drive_session")
+    const error = url.searchParams.get("drive_error")
+    if (!session && !error) return
+    if (session) rememberSession(session)
+    url.searchParams.delete("drive_session")
+    url.searchParams.delete("drive_error")
+    window.history.replaceState({}, "", url.toString())
+  } catch {
+    /* Ignore malformed addresses. */
+  }
 }
 
 function hasItems(doc: ListDocument): boolean {
@@ -150,10 +170,19 @@ export function driveTokenFresh(): boolean {
 
 export function clearDriveToken() {
   const value = currentDriveToken()
+  const session = readSession()
   cachedToken = null
   silentBlockedUntil = 0
   renewPromise = null
   forgetStoredToken()
+  forgetSession()
+  if (session && authUrl()) {
+    void fetch(`${authUrl()}/auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session }),
+    }).catch(() => undefined)
+  }
   if (value && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(value)
 }
 
@@ -223,6 +252,10 @@ function forgetStoredToken() {
 }
 
 export function requestDriveToken(prompt: "" | "select_account"): Promise<string> {
+  if (authUrl()) {
+    const pending = requestAuthWorkerToken(prompt === "select_account")
+    return prompt === "" ? withTimeout(pending, SILENT_TIMEOUT_MS) : pending
+  }
   const clientId = googleClientId()
   if (!clientId) return Promise.reject(new Error("missing-client"))
   const pending = loadGoogleIdentity().then(
@@ -254,6 +287,102 @@ export function requestDriveToken(prompt: "" | "select_account"): Promise<string
       }),
   )
   return prompt === "" ? withTimeout(pending, SILENT_TIMEOUT_MS) : pending
+}
+
+async function requestAuthWorkerToken(interactive: boolean): Promise<string> {
+  const base = authUrl()
+  if (!base) throw new Error("missing-client")
+  const session = readSession()
+  if (session) {
+    try {
+      return await fetchWorkerAccessToken(session)
+    } catch (error) {
+      forgetSession()
+      if (!interactive) throw error
+    }
+  }
+  if (!interactive) throw new Error("auth")
+  const result = await openAuthPopup(base)
+  if (result.session) rememberSession(result.session)
+  rememberToken({ value: result.accessToken, expiresAt: Date.now() + result.expiresIn * 1000 - 60_000 })
+  return result.accessToken
+}
+
+async function fetchWorkerAccessToken(session: string): Promise<string> {
+  const response = await fetch(`${authUrl()}/auth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session }),
+  })
+  const data = (await response.json().catch(() => null)) as { access_token?: string; expires_in?: number; error?: string } | null
+  if (!response.ok || !data?.access_token) throw new Error(data?.error === "origin" ? "forbidden" : "auth")
+  rememberToken({ value: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 - 60_000 })
+  return data.access_token
+}
+
+function openAuthPopup(base: string): Promise<{ session: string | null; accessToken: string; expiresIn: number }> {
+  return new Promise((resolve, reject) => {
+    const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`
+    const popup = window.open(`${base}/auth/start?return_to=${encodeURIComponent(returnTo)}`, "my-list-auth", "popup=yes,width=480,height=720")
+    if (!popup) {
+      reject(new Error("popup_failed_to_open"))
+      return
+    }
+    let settled = false
+    const finish = (error?: string, accessToken?: string, expiresIn?: number, session?: string | null) => {
+      if (settled) return
+      settled = true
+      window.clearInterval(timer)
+      window.removeEventListener("message", onMessage)
+      if (!accessToken) {
+        reject(new Error(error || "auth"))
+        return
+      }
+      resolve({ session: session ?? null, accessToken, expiresIn: expiresIn ?? 3600 })
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== new URL(base).origin) return
+      const data = event.data as {
+        source?: string
+        error?: string | null
+        session?: string | null
+        accessToken?: string | null
+        expiresIn?: number | null
+      }
+      if (!data || data.source !== "my-list-auth") return
+      finish(data.error || undefined, data.accessToken || undefined, data.expiresIn || undefined, data.session)
+    }
+    const timer = window.setInterval(() => {
+      if (!popup.closed) return
+      finish("popup_closed")
+    }, 400)
+    window.addEventListener("message", onMessage)
+  })
+}
+
+function rememberSession(session: string) {
+  try {
+    localStorage.setItem(SESSION_KEY, session)
+  } catch {
+    /* Storage can be blocked in a private window. */
+  }
+}
+
+function readSession(): string | null {
+  try {
+    const value = localStorage.getItem(SESSION_KEY)
+    return value && value.trim() !== "" ? value : null
+  } catch {
+    return null
+  }
+}
+
+function forgetSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY)
+  } catch {
+    /* Storage can be blocked in a private window. */
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

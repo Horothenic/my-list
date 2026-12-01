@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type
 import { flushSync } from "react-dom"
 import { parseListDocument, serializeList, type ListDocument } from "./document"
 import {
+  claimDriveSessionFromUrl,
   clearDriveToken,
   currentDriveToken,
   driveConfigured,
@@ -395,6 +396,7 @@ export function App() {
       todos: sampleTodos.filter((item) => todoStillKept(item, today)),
       tags: [],
     }
+    claimDriveSessionFromUrl()
     if (driveConfigured()) void loadGoogleIdentity().catch(() => undefined)
     loadLocal(fallback)
       .then(async (snapshot) => {
@@ -1359,11 +1361,18 @@ export function App() {
           <div className="filter" data-menu-root="">
             <button
               type="button"
-              className={openMenu === "filters" ? "menu-btn on" : "menu-btn"}
+              className={[
+                "menu-btn icon-btn",
+                openMenu === "filters" ? "on" : "",
+                dailyFilter !== "due" || todoFilter !== "due" || selectedTags.length > 0 ? "active" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              aria-label="Filters"
               aria-expanded={openMenu === "filters"}
               onClick={() => toggleMenu("filters")}
             >
-              Filters
+              <FiltersIcon />
             </button>
             {openMenu === "filters" && (
               <div className="menu filters-menu" role="menu">
@@ -1412,8 +1421,16 @@ export function App() {
               </div>
             )}
           </div>
-          <button type="button" className="menu-btn" onClick={() => { setOpenMenu(null); setSettingsOpen(true) }}>
-            Settings
+          <button
+            type="button"
+            className="menu-btn icon-btn"
+            aria-label="Settings"
+            onClick={() => {
+              setOpenMenu(null)
+              setSettingsOpen(true)
+            }}
+          >
+            <SettingsIcon />
           </button>
           <input ref={fileInputRef} type="file" accept="application/json,.json" hidden onChange={(event) => void onFileInput(event)} />
         </div>
@@ -1753,6 +1770,29 @@ function CloseIcon() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M4.4 4.4 L11.6 11.6 M11.6 4.4 L4.4 11.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function FiltersIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 3.5h11M4.5 8h7M6.5 12.5h3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function SettingsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
     </svg>
   )
 }
