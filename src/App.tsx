@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type
 import { flushSync } from "react-dom"
 import { parseListDocument, serializeList, type ListDocument } from "./document"
 import {
+  claimDriveSessionFromUrl,
   clearDriveToken,
   currentDriveToken,
   driveConfigured,
   driveNeedsSignIn,
   driveSignInCancelled,
+  driveTokenFresh,
   driveTokenForSave,
   ensureDriveToken,
   loadGoogleIdentity,
@@ -312,7 +314,9 @@ export function App() {
   async function refreshFromSource(manual: boolean, retrySignIn = manual) {
     if (refreshingRef.current || connectingRef.current || conflictRef.current || editorRef.current) return
     const currentText = serializeList(listDocument())
-    if (lastSent.current !== null && currentText !== lastSent.current) return
+    const dirty = lastSent.current !== null && currentText !== lastSent.current
+    // A failed Drive sign-in leaves local edits unsaved. Still pull so the page can catch up after sleep.
+    if (dirty && !manual && (sourceRef.current !== "drive" || currentDriveToken())) return
     refreshingRef.current = true
     if (manual) setRefreshing(true)
     try {
@@ -325,6 +329,7 @@ export function App() {
           }
           return
         }
+        setDriveSignedIn(true)
         const doc = listDocument()
         const started = serializeList(doc)
         const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
@@ -340,21 +345,28 @@ export function App() {
         return
       }
       const latest = serializeList(listDocument())
-      if (lastSent.current !== null && latest !== lastSent.current) return
+      if (!manual && lastSent.current !== null && latest !== lastSent.current) return
       const text = serializeList(fresh.document)
       if (text === latest) return
       await persistLocal(fresh.document)
       lastSent.current = text
       showDocument(fresh.document)
     } catch (error) {
-      if (manual && sourceRef.current === "drive" && currentDriveToken() && !driveNeedsSignIn(error)) {
+      if (sourceRef.current === "drive" && driveNeedsSignIn(error)) {
+        clearDriveToken()
+        setDriveSignedIn(false)
+        if (retrySignIn || manual) setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+      } else if ((manual || retrySignIn) && sourceRef.current === "drive" && currentDriveToken()) {
         setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not update from Google Drive.") })
       } else if (manual && sourceRef.current === "local") {
         setStorageNote("Could not update the list.")
       }
     } finally {
       refreshingRef.current = false
-      if (manual) setRefreshing(false)
+      if (manual) {
+        setRefreshing(false)
+        setPullPane(null)
+      }
     }
   }
   refreshFromSourceRef.current = refreshFromSource
@@ -384,6 +396,7 @@ export function App() {
       todos: sampleTodos.filter((item) => todoStillKept(item, today)),
       tags: [],
     }
+    claimDriveSessionFromUrl()
     if (driveConfigured()) void loadGoogleIdentity().catch(() => undefined)
     loadLocal(fallback)
       .then(async (snapshot) => {
@@ -578,20 +591,29 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return
-    const update = () => {
+    let focusTimer = 0
+    const softRefresh = () => {
       if (document.visibilityState !== "visible") return
-      void refreshFromSourceRef.current(false)
+      void refreshFromSourceRef.current(false, !driveTokenFresh())
     }
-    const onPageShow = () => {
+    const wakeRefresh = () => {
+      if (document.visibilityState !== "visible") return
       void refreshFromSourceRef.current(false, true)
     }
-    const timer = window.setInterval(update, REFRESH_EVERY_MS)
-    document.addEventListener("visibilitychange", update)
-    window.addEventListener("pageshow", onPageShow)
+    const onFocus = () => {
+      window.clearTimeout(focusTimer)
+      focusTimer = window.setTimeout(wakeRefresh, 50)
+    }
+    const timer = window.setInterval(softRefresh, REFRESH_EVERY_MS)
+    document.addEventListener("visibilitychange", wakeRefresh)
+    window.addEventListener("pageshow", wakeRefresh)
+    window.addEventListener("focus", onFocus)
     return () => {
       window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", update)
-      window.removeEventListener("pageshow", onPageShow)
+      window.clearTimeout(focusTimer)
+      document.removeEventListener("visibilitychange", wakeRefresh)
+      window.removeEventListener("pageshow", wakeRefresh)
+      window.removeEventListener("focus", onFocus)
     }
   }, [loaded])
 
@@ -1188,38 +1210,42 @@ export function App() {
     editorPopup.finish()
   }
 
-  function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.button !== 0 || event.currentTarget.scrollTop > 0) return
-    pullRef.current = { pane: which, id: event.pointerId, y: event.clientY, pulling: false }
+  function beginPull(which: Pane, id: number, y: number, scrollTop: number) {
+    if (scrollTop > 2) return
+    pullRef.current = { pane: which, id, y, pulling: false }
   }
 
-  function movePull(event: ReactPointerEvent<HTMLUListElement>) {
+  function dragPull(id: number, y: number, scrollTop: number, list: HTMLUListElement, pointerId?: number) {
     const pullState = pullRef.current
-    if (!pullState || pullState.id !== event.pointerId) return
-    if (event.currentTarget.scrollTop > 0) {
-      pullState.pulling = false
+    if (!pullState || pullState.id !== id) return false
+    if (scrollTop > 2 && !pullState.pulling) {
+      pullRef.current = null
       setPull(0)
-      return
+      setPullPane(null)
+      return false
     }
-    const distance = event.clientY - pullState.y
-    if (distance < 8) return
+    const distance = y - pullState.y
+    if (distance < 8) return false
     if (!pullState.pulling) {
       pullState.pulling = true
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      } catch {
-        /* The pointer can already be gone. The gesture still finishes on pointerup. */
+      if (pointerId !== undefined) {
+        try {
+          list.setPointerCapture(pointerId)
+        } catch {
+          /* The pointer can already be gone. The gesture still finishes on pointerup. */
+        }
       }
       setPullPane(pullState.pane)
     }
-    setPull(Math.min(64, distance))
+    setPull(Math.min(72, distance))
+    return true
   }
 
-  function endPull(event: ReactPointerEvent<HTMLUListElement>) {
+  function finishPull(id: number, y: number) {
     const pullState = pullRef.current
-    if (!pullState || pullState.id !== event.pointerId) return
+    if (!pullState || pullState.id !== id) return
     pullRef.current = null
-    const distance = event.clientY - pullState.y
+    const distance = y - pullState.y
     if (pullState.pulling) {
       suppressClickRef.current = true
       window.setTimeout(() => {
@@ -1227,8 +1253,76 @@ export function App() {
       }, 400)
     }
     setPull(0)
-    if (pullState.pulling && distance >= 48) void refreshFromSource(true)
+    if (pullState.pulling && distance >= 48) {
+      setPullPane(pullState.pane)
+      void refreshFromSourceRef.current(true)
+      return
+    }
+    setPullPane(null)
   }
+
+  function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch" || event.button !== 0) return
+    beginPull(which, event.pointerId, event.clientY, event.currentTarget.scrollTop)
+  }
+
+  function movePull(event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch") return
+    dragPull(event.pointerId, event.clientY, event.currentTarget.scrollTop, event.currentTarget, event.pointerId)
+  }
+
+  function endPull(event: ReactPointerEvent<HTMLUListElement>) {
+    if (event.pointerType === "touch") return
+    finishPull(event.pointerId, event.clientY)
+  }
+
+  const pullGesture = useRef({
+    begin: beginPull,
+    drag: dragPull,
+    finish: finishPull,
+  })
+  pullGesture.current = { begin: beginPull, drag: dragPull, finish: finishPull }
+
+  useEffect(() => {
+    if (!loaded) return
+    const cleanups: Array<() => void> = []
+    const bind = (list: HTMLUListElement | null, which: Pane) => {
+      if (!list) return
+      const onStart = (event: TouchEvent) => {
+        if (event.touches.length !== 1) return
+        pullGesture.current.begin(which, event.touches[0].identifier, event.touches[0].clientY, list.scrollTop)
+      }
+      const onMove = (event: TouchEvent) => {
+        const pullState = pullRef.current
+        if (!pullState || pullState.pane !== which || event.touches.length !== 1) return
+        const touch = event.touches[0]
+        if (touch.identifier !== pullState.id) return
+        if (pullGesture.current.drag(touch.identifier, touch.clientY, list.scrollTop, list)) event.preventDefault()
+      }
+      const onEnd = (event: TouchEvent) => {
+        const pullState = pullRef.current
+        if (!pullState || pullState.pane !== which) return
+        const touch = event.changedTouches[0]
+        if (!touch || touch.identifier !== pullState.id) return
+        pullGesture.current.finish(touch.identifier, touch.clientY)
+      }
+      list.addEventListener("touchstart", onStart, { passive: true })
+      list.addEventListener("touchmove", onMove, { passive: false })
+      list.addEventListener("touchend", onEnd)
+      list.addEventListener("touchcancel", onEnd)
+      cleanups.push(() => {
+        list.removeEventListener("touchstart", onStart)
+        list.removeEventListener("touchmove", onMove)
+        list.removeEventListener("touchend", onEnd)
+        list.removeEventListener("touchcancel", onEnd)
+      })
+    }
+    bind(dailiesRowsRef.current, "dailies")
+    bind(todosRowsRef.current, "todos")
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [loaded, pane])
 
   function ignorePullClick(event: ReactMouseEvent) {
     if (!suppressClickRef.current) return
@@ -1242,7 +1336,7 @@ export function App() {
     if (!active) return null
     const label = refreshing ? "Updating…" : pull >= 48 ? "Release to update" : "Pull to update"
     return (
-      <div className="refresh" style={{ height: refreshing ? 32 : pull }} aria-live="polite">
+      <div className={refreshing || pull >= 48 ? "refresh ready" : "refresh"} style={{ height: refreshing ? 36 : Math.max(pull, 1) }} aria-live="polite">
         <span>{label}</span>
       </div>
     )
@@ -1269,11 +1363,18 @@ export function App() {
           <div className="filter" data-menu-root="">
             <button
               type="button"
-              className={openMenu === "filters" ? "menu-btn on" : "menu-btn"}
+              className={[
+                "menu-btn icon-btn",
+                openMenu === "filters" ? "on" : "",
+                dailyFilter !== "due" || todoFilter !== "due" || selectedTags.length > 0 ? "active" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              aria-label="Filters"
               aria-expanded={openMenu === "filters"}
               onClick={() => toggleMenu("filters")}
             >
-              Filters
+              <FiltersIcon />
             </button>
             {openMenu === "filters" && (
               <div className="menu filters-menu" role="menu">
@@ -1322,8 +1423,16 @@ export function App() {
               </div>
             )}
           </div>
-          <button type="button" className="menu-btn" onClick={() => { setOpenMenu(null); setSettingsOpen(true) }}>
-            Settings
+          <button
+            type="button"
+            className="menu-btn icon-btn"
+            aria-label="Settings"
+            onClick={() => {
+              setOpenMenu(null)
+              setSettingsOpen(true)
+            }}
+          >
+            <SettingsIcon />
           </button>
           <input ref={fileInputRef} type="file" accept="application/json,.json" hidden onChange={(event) => void onFileInput(event)} />
         </div>
@@ -1663,6 +1772,31 @@ function CloseIcon() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M4.4 4.4 L11.6 11.6 M11.6 4.4 L4.4 11.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function FiltersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M3.5 6h17M6.5 12h11M9.5 18h5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+function SettingsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.3.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
+      />
     </svg>
   )
 }

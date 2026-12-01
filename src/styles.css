@@ -126,9 +126,24 @@ button { font: inherit; color: inherit; }
   line-height: 1;
 }
 
-.menu-btn.on {
+.menu-btn.icon-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.menu-btn.icon-btn svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.menu-btn.on,
+.menu-btn.icon-btn.active {
   background: var(--accent-bg);
   border-color: var(--accent);
+  color: var(--text);
 }
 
 .menu.filters-menu {
@@ -450,7 +465,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   background: var(--bg);
 }
 
@@ -460,8 +476,16 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  background: var(--bar);
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.2;
+}
+.refresh span {
+  padding: 0 12px 10px;
+}
+.refresh.ready {
+  color: var(--text-soft);
 }
 .rows > li {
   display: flex;
