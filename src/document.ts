@@ -1,20 +1,33 @@
 import { tagLabel, type Daily, type DailySchedule, type MonthWeek, type Step, type Todo } from "./model"
 
+export type DailyLog = Record<string, { due: number; done: number }>
+
 export type ListDocument = {
   version: 1
   dailies: Daily[]
   todos: Todo[]
   tags: string[]
+  dailyLog: DailyLog
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 export function serializeList(doc: ListDocument): string {
-  return `${JSON.stringify(doc, null, 2)}\n`
+  return `${JSON.stringify(
+    {
+      version: 1,
+      dailies: doc.dailies,
+      todos: doc.todos,
+      tags: doc.tags,
+      dailyLog: doc.dailyLog ?? {},
+    },
+    null,
+    2,
+  )}\n`
 }
 
 export function parseListDocument(text: string): ListDocument | null {
-  if (text.trim() === "") return { version: 1, dailies: [], todos: [], tags: [] }
+  if (text.trim() === "") return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {} }
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -36,7 +49,20 @@ export function parseListDocument(text: string): ListDocument | null {
     todos.push(todo)
   }
   const tags = uniqueTags([parseTagList(data.tags), dailies.flatMap((item) => item.tags ?? []), todos.flatMap((item) => item.tags ?? [])].flat())
-  return { version: 1, dailies, todos, tags }
+  return { version: 1, dailies, todos, tags, dailyLog: parseDailyLog(data.dailyLog) }
+}
+
+export function parseDailyLog(value: unknown): DailyLog {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const log: DailyLog = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!DATE.test(key) || !isRecord(entry)) continue
+    const due = Number(entry.due)
+    const done = Number(entry.done)
+    if (!Number.isFinite(due) || !Number.isFinite(done)) continue
+    log[key] = { due: Math.max(0, Math.round(due)), done: Math.max(0, Math.round(done)) }
+  }
+  return log
 }
 
 function parseDaily(value: unknown): Daily | null {

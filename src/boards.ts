@@ -1,7 +1,8 @@
+import { parseDailyLog, type DailyLog } from "./document"
 import { addDays, parseIso, scheduledOn, todoStillKept, type Daily, type Todo } from "./model"
 
-const LOG_KEY = "my-list-daily-log"
-const LOG_KEEP_DAYS = 60
+export const LOG_KEEP_DAYS = 60
+const LEGACY_LOG_KEY = "my-list-daily-log"
 
 export type DayFill = "full" | "mid" | "empty" | "none"
 
@@ -28,7 +29,6 @@ export type TodoRamp = {
 }
 
 type DayEntry = { due: number; done: number }
-type DayLog = Record<string, DayEntry>
 
 export function dailyDueCounts(items: Daily[], today: string): { due: number; done: number; open: number } {
   const dueItems = items.filter((item) => scheduledOn(item.schedule, today))
@@ -53,31 +53,71 @@ export function todoDueRamp(items: Todo[], today: string): TodoRamp {
   return { overdue, today: todayCount, soon, later, dueNow: overdue + todayCount }
 }
 
-export function rememberDailyDay(today: string, due: number, done: number) {
-  const log = readLog()
-  const prev = log[today]
-  if (prev && prev.due === due && prev.done === done) return
-  log[today] = { due, done }
-  const cutoff = addDays(today, -LOG_KEEP_DAYS)
-  for (const key of Object.keys(log)) {
-    if (key < cutoff) delete log[key]
-  }
-  writeLog(log)
-}
-
-export function dailyBoardStats(items: Daily[], today: string): DailyBoardStats {
+export function dailyBoardStats(items: Daily[], today: string, log: DailyLog): DailyBoardStats {
   const counts = dailyDueCounts(items, today)
-  rememberDailyDay(today, counts.due, counts.done)
   const live = { due: counts.due, done: counts.done }
   return {
     ...counts,
-    streak: dailyStreak(today, live),
-    week: weekBars(today, live),
+    streak: dailyStreak(today, live, log),
+    week: weekBars(today, live, log),
   }
 }
 
-function weekBars(today: string, live: DayEntry): WeekDayBar[] {
-  const log = readLog()
+/** Write today's due/done into the synced log and drop entries older than the keep window. */
+export function withTodayLogged(log: DailyLog, today: string, due: number, done: number): DailyLog {
+  const prev = log[today]
+  const cutoff = addDays(today, -LOG_KEEP_DAYS)
+  let changed = !prev || prev.due !== due || prev.done !== done
+  const next: DailyLog = { ...log, [today]: { due, done } }
+  for (const key of Object.keys(next)) {
+    if (key < cutoff) {
+      delete next[key]
+      changed = true
+    }
+  }
+  return changed ? next : log
+}
+
+export function sameDailyLog(a: DailyLog, b: DailyLog): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  for (const key of keys) {
+    const left = a[key]
+    const right = b[key]
+    if (!left || !right) return false
+    if (left.due !== right.due || left.done !== right.done) return false
+  }
+  return true
+}
+
+export function mergeDailyLogs(primary: DailyLog, secondary: DailyLog): DailyLog {
+  const next: DailyLog = { ...primary }
+  for (const [key, value] of Object.entries(secondary)) {
+    const current = next[key]
+    if (!current) {
+      next[key] = value
+      continue
+    }
+    next[key] = {
+      due: Math.max(current.due, value.due),
+      done: Math.max(current.done, value.done),
+    }
+  }
+  return next
+}
+
+/** One-time read of the old device-local log, then remove it. */
+export function takeLegacyDailyLog(): DailyLog {
+  try {
+    const raw = localStorage.getItem(LEGACY_LOG_KEY)
+    if (!raw) return {}
+    localStorage.removeItem(LEGACY_LOG_KEY)
+    return parseDailyLog(JSON.parse(raw))
+  } catch {
+    return {}
+  }
+}
+
+function weekBars(today: string, live: DayEntry, log: DailyLog): WeekDayBar[] {
   return weekDayIsos(today).map(({ iso, label }) => {
     const entry = iso === today ? live : log[iso]
     if (!entry || entry.due <= 0) return { iso, label, fill: "none" }
@@ -87,8 +127,7 @@ function weekBars(today: string, live: DayEntry): WeekDayBar[] {
   })
 }
 
-function dailyStreak(today: string, live: DayEntry): number {
-  const log = readLog()
+function dailyStreak(today: string, live: DayEntry, log: DailyLog): number {
   let streak = 0
   let cursor = today
   for (let step = 0; step < LOG_KEEP_DAYS; step += 1) {
@@ -116,32 +155,4 @@ function weekDayIsos(today: string): Array<{ iso: string; label: string }> {
   const monday = addDays(today, mondayOffset)
   const labels = ["M", "T", "W", "T", "F", "S", "S"]
   return labels.map((label, index) => ({ iso: addDays(monday, index), label }))
-}
-
-function readLog(): DayLog {
-  try {
-    const raw = localStorage.getItem(LOG_KEY)
-    if (!raw) return {}
-    const data = JSON.parse(raw) as DayLog
-    if (!data || typeof data !== "object") return {}
-    const log: DayLog = {}
-    for (const [key, value] of Object.entries(data)) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !value || typeof value !== "object") continue
-      const due = Number((value as DayEntry).due)
-      const done = Number((value as DayEntry).done)
-      if (!Number.isFinite(due) || !Number.isFinite(done)) continue
-      log[key] = { due: Math.max(0, Math.round(due)), done: Math.max(0, Math.round(done)) }
-    }
-    return log
-  } catch {
-    return {}
-  }
-}
-
-function writeLog(log: DayLog) {
-  try {
-    localStorage.setItem(LOG_KEY, JSON.stringify(log))
-  } catch {
-    /* Storage can be blocked in a private window. */
-  }
 }

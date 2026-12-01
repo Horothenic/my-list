@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { flushSync } from "react-dom"
-import { parseListDocument, serializeList, type ListDocument } from "./document"
+import { parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
 import {
   claimDriveSessionFromUrl,
   clearDriveToken,
@@ -64,7 +64,7 @@ import {
   type Todo,
   type TodoFilter,
 } from "./model"
-import { dailyBoardStats, todoDueRamp } from "./boards"
+import { dailyBoardStats, dailyDueCounts, mergeDailyLogs, takeLegacyDailyLog, todoDueRamp, withTodayLogged } from "./boards"
 import { DailyBoard, TodoBoard } from "./SectionBoards"
 import { sampleDailies, sampleTodos } from "./sample"
 import { accentPaint, rememberColors, rememberTheme, storedColors, storedTheme, surfacePaint, type CustomColors, type ThemeName } from "./theme"
@@ -176,6 +176,7 @@ export function App() {
   const [dailies, setDailies] = useState<Daily[]>([])
   const [todos, setTodos] = useState<Todo[]>([])
   const [tags, setTags] = useState<string[]>([])
+  const [dailyLog, setDailyLog] = useState<DailyLog>({})
   const [loaded, setLoaded] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
   const [needsPermission, setNeedsPermission] = useState(false)
@@ -218,9 +219,11 @@ export function App() {
   const dailiesRef = useRef(dailies)
   const todosRef = useRef(todos)
   const tagsRef = useRef(tags)
+  const dailyLogRef = useRef(dailyLog)
   dailiesRef.current = dailies
   todosRef.current = todos
   tagsRef.current = tags
+  dailyLogRef.current = dailyLog
   editorRef.current = editor
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({})
   const [dailiesWidth, setDailiesWidth] = useState(storedDailiesWidth)
@@ -284,6 +287,7 @@ export function App() {
       dailies: dailiesRef.current,
       todos: todosRef.current.filter((item) => todoStillKept(item, today)),
       tags: tagsRef.current,
+      dailyLog: dailyLogRef.current,
     }
   }
 
@@ -397,6 +401,7 @@ export function App() {
       dailies: sampleDailies,
       todos: sampleTodos.filter((item) => todoStillKept(item, today)),
       tags: [],
+      dailyLog: {},
     }
     claimDriveSessionFromUrl()
     if (driveConfigured()) void loadGoogleIdentity().catch(() => undefined)
@@ -473,6 +478,7 @@ export function App() {
       dailies,
       todos: todos.filter((item) => todoStillKept(item, today)),
       tags,
+      dailyLog,
     }
     const text = serializeList(doc)
     if (text === lastSent.current) return
@@ -531,7 +537,16 @@ export function App() {
         })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [loaded, dailies, todos, tags])
+  }, [loaded, dailies, todos, tags, dailyLog])
+
+  useEffect(() => {
+    if (!loaded) return
+    const counts = dailyDueCounts(dailies, today)
+    const next = withTodayLogged(dailyLog, today, counts.due, counts.done)
+    if (next === dailyLog) return
+    dailyLogRef.current = next
+    setDailyLog(next)
+  }, [loaded, dailies, dailyLog])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -622,12 +637,16 @@ export function App() {
   function showDocument(doc: ListDocument) {
     const nextTags = catalogTags(doc)
     const nextTodos = doc.todos.filter((item) => todoStillKept(item, today))
+    const legacy = takeLegacyDailyLog()
+    const nextLog = Object.keys(legacy).length > 0 ? mergeDailyLogs(doc.dailyLog ?? {}, legacy) : (doc.dailyLog ?? {})
     dailiesRef.current = doc.dailies
     todosRef.current = nextTodos
     tagsRef.current = nextTags
+    dailyLogRef.current = nextLog
     setDailies(doc.dailies)
     setTodos(nextTodos)
     setTags(nextTags)
+    setDailyLog(nextLog)
   }
 
   function driveDetail(): string {
@@ -1137,7 +1156,7 @@ export function App() {
 
   async function saveAsFile() {
     setStorageNote(null)
-    const doc: ListDocument = { version: 1, dailies, todos, tags }
+    const doc: ListDocument = { version: 1, dailies, todos, tags, dailyLog }
     try {
       if (!filePickerAvailable()) {
         downloadList(doc, fileName)
@@ -1347,7 +1366,7 @@ export function App() {
   const markerColors = theme === "custom" ? { waiting: colors.waiting, today: colors.today, late: colors.late } : undefined
   const shownDailies = visibleDailies(dailies, dailyFilter, today).filter((item) => matchesTags(item, selectedTags))
   const shownTodos = visibleTodos(todos, todoFilter, today).filter((item) => matchesTags(item, selectedTags))
-  const dailiesBoard = dailyBoardStats(dailies, today)
+  const dailiesBoard = dailyBoardStats(dailies, today, dailyLog)
   const todosRamp = todoDueRamp(todos, today)
   const localDetail = needsPermission
     ? "This file needs permission to save."
