@@ -111,6 +111,7 @@ function comparable(text: string, today: string): string | null {
     dailies: doc.dailies,
     todos: doc.todos.filter((item) => todoStillKept(item, today)),
     tags: doc.tags,
+    dailyLog: doc.dailyLog,
   })
 }
 
