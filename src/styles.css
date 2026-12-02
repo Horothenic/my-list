@@ -998,6 +998,19 @@ button.item {
 .picker-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; }
 .picker-actions-right { display: flex; gap: 8px; }
 .picker-actions .menu-btn, .picker-actions .save-btn, .picker-actions .text-danger { height: 36px; }
+
+.drive-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.drive-connect-actions .menu-btn,
+.drive-connect-actions .save-btn {
+  height: 36px;
+}
 .date-btn {
   display: flex;
   align-items: center;
