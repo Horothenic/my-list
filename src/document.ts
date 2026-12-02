@@ -10,6 +10,10 @@ export type ListDocument = {
   dailyLog: DailyLog
 }
 
+export function emptyListDocument(): ListDocument {
+  return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {} }
+}
+
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 export function serializeList(doc: ListDocument): string {

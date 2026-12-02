@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { flushSync } from "react-dom"
-import { parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
+import { emptyListDocument, parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
 import {
   claimDriveSessionFromUrl,
   clearDriveToken,
@@ -319,7 +319,7 @@ export function App() {
     }
     if (sync.kind === "in-sync") {
       driveBaseRef.current = sync.base
-      lastSent.current = serializeList(listDocument())
+      lastSent.current = serializeList(browserDoc)
       setDriveBanner(null)
       void saveDriveSynced(browserDoc, sync.link, sync.base)
       return
@@ -721,15 +721,26 @@ export function App() {
       const token = currentDriveToken() ?? (await requestDriveToken("select_account"))
       if (connectGen.current !== gen) return
       setDriveSignedIn(true)
-      const doc = listDocument()
-      const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, todayRef.current)
+      // First Drive login starts clean — do not upload the browser sample demo.
+      const firstDrive = sourceRef.current !== "drive"
+      const doc = firstDrive ? emptyListDocument() : listDocument()
+      if (firstDrive) rememberEmptyList(true)
+      const sync = await openDriveList(
+        token,
+        doc,
+        firstDrive ? null : driveFileRef.current,
+        firstDrive ? null : driveBaseRef.current,
+        todayRef.current,
+      )
       if (connectGen.current !== gen) return
       sourceRef.current = "drive"
       setSource("drive")
       await saveSource("drive")
       if (connectGen.current !== gen) return
       applyDriveSync(sync, doc)
+      if (firstDrive && sync.kind === "in-sync") showDocument(doc)
       setOpenMenu(null)
+      setSettingsOpen(false)
     } catch (error) {
       if (connectGen.current === gen && !driveSignInCancelled(error)) setStorageNote(driveErrorMessage(error, "Could not open Google Drive."))
     } finally {
