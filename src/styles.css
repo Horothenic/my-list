@@ -894,6 +894,13 @@ button.item {
 }
 .settings-row + .settings-row { border-top: 1px solid var(--line); }
 .settings-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-legal {
+  margin: 0 2px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-legal a { color: var(--text-soft); text-decoration: underline; text-underline-offset: 2px; }
+.settings-legal a:hover { color: var(--text); }
 .color-row { display: flex; justify-content: space-between; align-items: center; margin: 0; color: var(--muted); }
 .swatch-btn {
   width: 44px;

@@ -198,6 +198,13 @@ export function Settings({
             Add
           </button>
         </div>
+
+        <p className="settings-label">Legal</p>
+        <p className="settings-legal">
+          <a href="/privacy/" target="_blank" rel="noreferrer">Privacy Policy</a>
+          <span aria-hidden="true"> · </span>
+          <a href="/terms/" target="_blank" rel="noreferrer">Terms of Service</a>
+        </p>
       </div>
       {pendingTag?.mode === "rename" && (
         <div className={tagPopup.leaving ? "picker leaving" : "picker"} onMouseDown={tagPopup.finish}>
