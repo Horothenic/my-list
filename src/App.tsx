@@ -69,7 +69,6 @@ import { DailyBoard, TodoBoard } from "./SectionBoards"
 import { sampleDailies, sampleTodos } from "./sample"
 import { accentPaint, rememberColors, rememberTheme, storedColors, storedTheme, surfacePaint, type CustomColors, type ThemeName } from "./theme"
 
-const today = isoDate(new Date())
 const NOTE_MS = 5000
 const NOTE_EXIT_MS = 180
 const HOLD_MS = 125
@@ -77,7 +76,6 @@ const CLOSE_MS = 280
 
 type ActionNote = { id: number; pane: Pane; label: string; detail: string; undo: () => void }
 type PendingDelete = { mode: "daily" | "todo"; id: string; title: string }
-const toolbarDate = formatToolbarDate(new Date())
 const PANE_KEY = "my-list-pane"
 const DAILY_FILTER_KEY = "my-list-daily-filter"
 const TODO_FILTER_KEY = "my-list-todo-filter"
@@ -164,6 +162,8 @@ const dailyFilters: DailyFilter[] = ["all", "due"]
 const todoFilters: TodoFilter[] = ["all", "due", "planned"]
 
 export function App() {
+  const [today, setToday] = useState(() => isoDate(new Date()))
+  const [toolbarDate, setToolbarDate] = useState(() => formatToolbarDate(new Date()))
   const [source, setSource] = useState<SourceId>("local")
   const [pane, setPane] = useState<Pane>(storedPane)
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
@@ -220,11 +220,23 @@ export function App() {
   const todosRef = useRef(todos)
   const tagsRef = useRef(tags)
   const dailyLogRef = useRef(dailyLog)
+  const todayRef = useRef(today)
   dailiesRef.current = dailies
   todosRef.current = todos
   tagsRef.current = tags
   dailyLogRef.current = dailyLog
+  todayRef.current = today
   editorRef.current = editor
+
+  function refreshCalendarDay() {
+    const now = new Date()
+    const next = isoDate(now)
+    setToolbarDate(formatToolbarDate(now))
+    if (next === todayRef.current) return false
+    todayRef.current = next
+    setToday(next)
+    return true
+  }
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({})
   const [dailiesWidth, setDailiesWidth] = useState(storedDailiesWidth)
   const [dragging, setDragging] = useState(false)
@@ -282,10 +294,11 @@ export function App() {
   }, [pendingDelete])
 
   function listDocument(): ListDocument {
+    const day = todayRef.current
     return {
       version: 1,
       dailies: dailiesRef.current,
-      todos: todosRef.current.filter((item) => todoStillKept(item, today)),
+      todos: todosRef.current.filter((item) => todoStillKept(item, day)),
       tags: tagsRef.current,
       dailyLog: dailyLogRef.current,
     }
@@ -338,7 +351,7 @@ export function App() {
         setDriveSignedIn(true)
         const doc = listDocument()
         const started = serializeList(doc)
-        const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
+        const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, todayRef.current)
         if (sourceRef.current !== "drive" || editorRef.current || conflictRef.current) return
         if (serializeList(listDocument()) !== started) return
         applyDriveSync(sync, doc)
@@ -435,7 +448,7 @@ export function App() {
           }
           setDriveSignedIn(true)
           const saved = listDocument()
-          const sync = await openDriveList(token, saved, snapshot.driveFile, snapshot.driveBase, today)
+          const sync = await openDriveList(token, saved, snapshot.driveFile, snapshot.driveBase, todayRef.current)
           if (cancel || connectGen.current !== gen || sourceRef.current !== "drive") return
           if (serializeList(listDocument()) !== serializeList(saved)) return
           applyDriveSync(sync, saved)
@@ -609,18 +622,32 @@ export function App() {
   useEffect(() => {
     if (!loaded) return
     let focusTimer = 0
+    let midnightTimer = 0
     const softRefresh = () => {
       if (document.visibilityState !== "visible") return
+      refreshCalendarDay()
       void refreshFromSourceRef.current(false, !driveTokenFresh())
     }
     const wakeRefresh = () => {
       if (document.visibilityState !== "visible") return
+      refreshCalendarDay()
       void refreshFromSourceRef.current(false, true)
     }
     const onFocus = () => {
       window.clearTimeout(focusTimer)
       focusTimer = window.setTimeout(wakeRefresh, 50)
     }
+    const armMidnight = () => {
+      window.clearTimeout(midnightTimer)
+      const now = new Date()
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime() + 250
+      midnightTimer = window.setTimeout(() => {
+        refreshCalendarDay()
+        armMidnight()
+      }, Math.max(1000, nextMidnight))
+    }
+    refreshCalendarDay()
+    armMidnight()
     const timer = window.setInterval(softRefresh, REFRESH_EVERY_MS)
     document.addEventListener("visibilitychange", wakeRefresh)
     window.addEventListener("pageshow", wakeRefresh)
@@ -628,6 +655,7 @@ export function App() {
     return () => {
       window.clearInterval(timer)
       window.clearTimeout(focusTimer)
+      window.clearTimeout(midnightTimer)
       document.removeEventListener("visibilitychange", wakeRefresh)
       window.removeEventListener("pageshow", wakeRefresh)
       window.removeEventListener("focus", onFocus)
@@ -694,7 +722,7 @@ export function App() {
       if (connectGen.current !== gen) return
       setDriveSignedIn(true)
       const doc = listDocument()
-      const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, today)
+      const sync = await openDriveList(token, doc, driveFileRef.current, driveBaseRef.current, todayRef.current)
       if (connectGen.current !== gen) return
       sourceRef.current = "drive"
       setSource("drive")
