@@ -14,6 +14,10 @@ export function emptyListDocument(): ListDocument {
   return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {} }
 }
 
+export function listHasData(doc: ListDocument): boolean {
+  return doc.dailies.length > 0 || doc.todos.length > 0
+}
+
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 export function serializeList(doc: ListDocument): string {

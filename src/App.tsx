@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { flushSync } from "react-dom"
-import { emptyListDocument, parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
+import { emptyListDocument, listHasData, parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
 import {
   claimDriveSessionFromUrl,
   clearDriveToken,
@@ -184,6 +184,7 @@ export function App() {
   const [driveFileName, setDriveFileName] = useState<string | null>(null)
   const [, setDriveSignedIn] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const [driveConnectChoice, setDriveConnectChoice] = useState<{ token: string; gen: number } | null>(null)
   const [driveBanner, setDriveBanner] = useState<{ kind: "conflict" | "signin" | "error"; message: string } | null>(null)
   const [actionNote, setActionNote] = useState<ActionNote | null>(null)
   const [noteLeaving, setNoteLeaving] = useState(false)
@@ -717,14 +718,40 @@ export function App() {
     connectingRef.current = true
     setConnecting(true)
     setStorageNote(null)
+    setDriveConnectChoice(null)
     try {
       const token = currentDriveToken() ?? (await requestDriveToken("select_account"))
       if (connectGen.current !== gen) return
       setDriveSignedIn(true)
-      // First Drive login starts clean — do not upload the browser sample demo.
-      const firstDrive = sourceRef.current !== "drive"
-      const doc = firstDrive ? emptyListDocument() : listDocument()
-      if (firstDrive) rememberEmptyList(true)
+      if (sourceRef.current === "drive") {
+        await finishDriveConnect(token, listDocument(), gen, false)
+        return
+      }
+      const localDoc = listDocument()
+      if (listHasData(localDoc)) {
+        // Ask before uploading or wiping whatever is already in this browser.
+        connectingRef.current = false
+        setConnecting(false)
+        setDriveConnectChoice({ token, gen })
+        return
+      }
+      await finishDriveConnect(token, emptyListDocument(), gen, true)
+    } catch (error) {
+      if (connectGen.current === gen && !driveSignInCancelled(error)) setStorageNote(driveErrorMessage(error, "Could not open Google Drive."))
+      if (connectGen.current === gen) {
+        connectingRef.current = false
+        setConnecting(false)
+      }
+    }
+  }
+
+  async function finishDriveConnect(token: string, doc: ListDocument, gen: number, firstDrive: boolean) {
+    connectingRef.current = true
+    setConnecting(true)
+    setDriveConnectChoice(null)
+    try {
+      if (connectGen.current !== gen) return
+      if (firstDrive) rememberEmptyList(!listHasData(doc))
       const sync = await openDriveList(
         token,
         doc,
@@ -1716,6 +1743,18 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+      {driveConnectChoice && (
+        <DriveConnectChoice
+          onCancel={() => {
+            connectGen.current += 1
+            setDriveConnectChoice(null)
+            connectingRef.current = false
+            setConnecting(false)
+          }}
+          onFresh={() => void finishDriveConnect(driveConnectChoice.token, emptyListDocument(), driveConnectChoice.gen, true)}
+          onUseLocal={() => void finishDriveConnect(driveConnectChoice.token, listDocument(), driveConnectChoice.gen, true)}
+        />
+      )}
       {editor && (
         <Editor
           key={`${editor.mode}-${editor.id ?? "new"}`}
@@ -1752,6 +1791,56 @@ export function App() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function DriveConnectChoice({
+  onCancel,
+  onFresh,
+  onUseLocal,
+}: {
+  onCancel: () => void
+  onFresh: () => void
+  onUseLocal: () => void
+}) {
+  const popup = usePopupExit(onCancel)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.stopImmediatePropagation()
+      popup.finish()
+    }
+    document.addEventListener("keydown", onKey, true)
+    return () => document.removeEventListener("keydown", onKey, true)
+  }, [popup.finish])
+
+  return (
+    <div className={popup.leaving ? "picker leaving" : "picker"} onMouseDown={popup.finish}>
+      <div
+        className={popup.leaving ? "picker-card leaving" : "picker-card"}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drive-connect-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <h2 id="drive-connect-title">Connect Google Drive</h2>
+        <p className="delete-detail">
+          This browser already has data. Start a clean Drive file, or upload what’s here.
+        </p>
+        <div className="drive-connect-actions">
+          <button type="button" className="menu-btn" onClick={popup.finish}>
+            Cancel
+          </button>
+          <button type="button" className="menu-btn" onClick={onFresh}>
+            Start fresh
+          </button>
+          <button type="button" className="save-btn" onClick={onUseLocal} autoFocus>
+            Use this browser
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
