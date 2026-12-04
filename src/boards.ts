@@ -20,6 +20,8 @@ export type DailyBoardStats = {
   week: WeekDayBar[]
 }
 
+export type TodoDueBand = "overdue" | "today" | "soon" | "later"
+
 export type TodoRamp = {
   overdue: number
   today: number
@@ -37,20 +39,34 @@ export function dailyDueCounts(items: Daily[], today: string): { due: number; do
   return { due, done, open: due - done }
 }
 
+export function todoDueBand(item: Todo, today: string): TodoDueBand | null {
+  if (item.doneOn !== null) return null
+  if (item.due < today) return "overdue"
+  if (item.due === today) return "today"
+  if (item.due <= addDays(today, 2)) return "soon"
+  return "later"
+}
+
 export function todoDueRamp(items: Todo[], today: string): TodoRamp {
   const open = items.filter((item) => item.doneOn === null && todoStillKept(item, today))
-  const soonEnd = addDays(today, 2)
   let overdue = 0
   let todayCount = 0
   let soon = 0
   let later = 0
   for (const item of open) {
-    if (item.due < today) overdue += 1
-    else if (item.due === today) todayCount += 1
-    else if (item.due <= soonEnd) soon += 1
-    else later += 1
+    const band = todoDueBand(item, today)
+    if (band === "overdue") overdue += 1
+    else if (band === "today") todayCount += 1
+    else if (band === "soon") soon += 1
+    else if (band === "later") later += 1
   }
   return { overdue, today: todayCount, soon, later, dueNow: overdue + todayCount }
+}
+
+export function todosInDueBand(items: Todo[], band: TodoDueBand, today: string): Todo[] {
+  return items
+    .filter((item) => todoStillKept(item, today) && todoDueBand(item, today) === band)
+    .sort((a, b) => a.due.localeCompare(b.due) || a.title.localeCompare(b.title))
 }
 
 export function dailyBoardStats(items: Daily[], today: string, log: DailyLog): DailyBoardStats {
