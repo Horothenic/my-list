@@ -583,6 +583,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   display: grid;
   align-content: center;
   min-height: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .board-ramp-cell b {
@@ -598,9 +602,22 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   font-size: 10px;
 }
 
-.board-ramp-cell.late b { color: var(--danger); }
-.board-ramp-cell.today b { color: var(--ok); }
-.board-ramp-cell.soon b { color: var(--warn); }
+.board-ramp-cell.late b { color: var(--due-late, var(--danger)); }
+.board-ramp-cell.today b { color: var(--due-today, var(--ok)); }
+.board-ramp-cell.soon b { color: var(--due-soon, var(--warn)); }
+.board-ramp-cell.later b { color: var(--due-waiting, var(--faint)); }
+
+.board-ramp-cell.on {
+  background: color-mix(in srgb, var(--ramp-tone, var(--accent)) 16%, var(--bg));
+  border-color: color-mix(in srgb, var(--ramp-tone, var(--accent)) 55%, var(--line));
+}
+
+.board-ramp-cell.late { --ramp-tone: var(--due-late, var(--danger)); }
+.board-ramp-cell.today { --ramp-tone: var(--due-today, var(--ok)); }
+.board-ramp-cell.soon { --ramp-tone: var(--due-soon, var(--warn)); }
+.board-ramp-cell.later { --ramp-tone: var(--due-waiting, var(--faint)); }
+
+.board-ramp-cell.on span { color: var(--text-soft); }
 
 .rows {
   list-style: none;

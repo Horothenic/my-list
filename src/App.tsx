@@ -73,7 +73,15 @@ import {
   type Todo,
   type TodoFilter,
 } from "./model"
-import { dailyBoardStats, dailyDueCounts, takeLegacyDailyLog, todoDueRamp, withTodayLogged } from "./boards"
+import {
+  dailyBoardStats,
+  dailyDueCounts,
+  takeLegacyDailyLog,
+  todoDueRamp,
+  todosInDueBand,
+  withTodayLogged,
+  type TodoDueBand,
+} from "./boards"
 import { DailyBoard, TodoBoard } from "./SectionBoards"
 import { sampleDailies, sampleTodos } from "./sample"
 import { accentPaint, rememberColors, rememberTheme, storedColors, storedTheme, surfacePaint, type CustomColors, type ThemeName } from "./theme"
@@ -181,6 +189,7 @@ export function App() {
   const [colors, setColors] = useState<CustomColors>(storedColors)
   const [dailyFilter, setDailyFilter] = useState<DailyFilter>(storedDailyFilter)
   const [todoFilter, setTodoFilter] = useState<TodoFilter>(storedTodoFilter)
+  const [todoDueBand, setTodoDueBand] = useState<TodoDueBand | null>(null)
   const [selectedTags, setSelectedTags] = useState<string[]>(storedTagFilter)
   const [dailies, setDailies] = useState<Daily[]>([])
   const [todos, setTodos] = useState<Todo[]>([])
@@ -615,24 +624,34 @@ export function App() {
       root.style.setProperty("--muted", surface.muted)
       root.style.setProperty("--faint", surface.faint)
       root.style.setProperty("--warn", surface.warn)
-      root.style.setProperty("--danger", surface.danger)
+      root.style.setProperty("--danger", colors.late)
+      root.style.setProperty("--ok", colors.today)
       root.style.setProperty("--warn-bg", surface.warnBg)
       root.style.setProperty("--accent", paint.accent)
       root.style.setProperty("--accent-bg", paint.bg)
       root.style.setProperty("--accent-ink", paint.ink)
+      root.style.setProperty("--due-late", colors.late)
+      root.style.setProperty("--due-today", colors.today)
+      root.style.setProperty("--due-waiting", colors.waiting)
+      root.style.setProperty("--due-soon", surface.warn)
       root.style.colorScheme = surface.scheme
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", surface.bar)
     } else {
       root.style.removeProperty("--custom-bg")
       for (const name of surfaceNames) root.style.removeProperty(name)
+      root.style.removeProperty("--ok")
       root.style.removeProperty("--accent")
       root.style.removeProperty("--accent-bg")
       root.style.removeProperty("--accent-ink")
+      root.style.removeProperty("--due-late")
+      root.style.removeProperty("--due-today")
+      root.style.removeProperty("--due-waiting")
+      root.style.removeProperty("--due-soon")
       root.style.colorScheme = ""
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f6f8fa" : "#24292F")
     }
     rememberTheme(theme)
-  }, [theme, colors.background, colors.accent])
+  }, [theme, colors.background, colors.accent, colors.late, colors.today, colors.waiting])
 
   useEffect(() => {
     rememberColors(colors)
@@ -1037,7 +1056,8 @@ export function App() {
         items.map((entry) => (entry.id === id ? { ...entry, doneOn: entry.doneOn ? null : today } : entry)),
       )
     }
-    const leaves = completing && todoFilter !== "all"
+    const filtered = todoFilter !== "all" || todoDueBand !== null
+    const leaves = completing && filtered
     if (!silent && leaves && motionOk()) {
       playExit(id, todosRowsRef.current, apply)
       showNote("todos", "Completed", item.title, () => {
@@ -1045,7 +1065,7 @@ export function App() {
       })
       return
     }
-    if (!silent && !completing && todoFilter !== "all" && motionOk()) settleRows(todosRowsRef.current, apply)
+    if (!silent && !completing && filtered && motionOk()) settleRows(todosRowsRef.current, apply)
     else apply()
     if (!silent) showNote("todos", completing ? "Completed" : "Marked open", item.title, () => toggleTodo(id, true))
   }
@@ -1471,9 +1491,15 @@ export function App() {
 
   const markerColors = theme === "custom" ? { waiting: colors.waiting, today: colors.today, late: colors.late } : undefined
   const shownDailies = visibleDailies(dailies, dailyFilter, today).filter((item) => matchesTags(item, selectedTags))
-  const shownTodos = visibleTodos(todos, todoFilter, today).filter((item) => matchesTags(item, selectedTags))
+  const shownTodos = (
+    todoDueBand ? todosInDueBand(todos, todoDueBand, today) : visibleTodos(todos, todoFilter, today)
+  ).filter((item) => matchesTags(item, selectedTags))
   const dailiesBoard = dailyBoardStats(dailies, today, dailyLog)
   const todosRamp = todoDueRamp(todos, today)
+
+  function selectTodoDueBand(band: TodoDueBand) {
+    setTodoDueBand((current) => (current === band ? null : band))
+  }
   const localDetail = needsPermission
     ? "This file needs permission to save."
     : fileName
@@ -1495,7 +1521,7 @@ export function App() {
               className={[
                 "menu-btn icon-btn",
                 openMenu === "filters" ? "on" : "",
-                dailyFilter !== "due" || todoFilter !== "due" || selectedTags.length > 0 ? "active" : "",
+                dailyFilter !== "due" || todoFilter !== "due" || todoDueBand !== null || selectedTags.length > 0 ? "active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
@@ -1521,8 +1547,11 @@ export function App() {
                   <FilterOption
                     key={filter}
                     label={todoFilterLabel[filter]}
-                    selected={todoFilter === filter}
-                    onSelect={() => setTodoFilter(filter)}
+                    selected={todoDueBand === null && todoFilter === filter}
+                    onSelect={() => {
+                      setTodoDueBand(null)
+                      setTodoFilter(filter)
+                    }}
                   />
                 ))}
                 <div className="menu-note">Finished ones stay for a week. Ordered by due date.</div>
@@ -1658,7 +1687,7 @@ export function App() {
           <div className="pane-head">
             <h1>Todos</h1>
           </div>
-          <TodoBoard ramp={todosRamp} />
+          <TodoBoard ramp={todosRamp} selected={todoDueBand} onSelect={selectTodoDueBand} />
           {refreshBar("todos")}
           <ul
             ref={todosRowsRef}
