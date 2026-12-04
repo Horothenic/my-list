@@ -24,7 +24,6 @@ import {
   loadGoogleIdentity,
   openDriveList,
   requestDriveToken,
-  uploadDriveFile,
   type DriveSync,
 } from "./drive"
 import { Editor, type Draft } from "./Editor"
