@@ -1,4 +1,11 @@
-import { parseListDocument, serializeList, type ListDocument } from "./document"
+import {
+  emptyListDocument,
+  mergeListDocuments,
+  parseListDocument,
+  serializeList,
+  withUpdatedAt,
+  type ListDocument,
+} from "./document"
 import { keepEmptyList } from "./localStore"
 import { todoStillKept } from "./model"
 
@@ -112,7 +119,30 @@ function comparable(text: string, today: string): string | null {
     todos: doc.todos.filter((item) => todoStillKept(item, today)),
     tags: doc.tags,
     dailyLog: doc.dailyLog,
+    updatedAt: "",
   })
+}
+
+/** Download Drive first, three-way merge if it changed, then upload with a fresh updatedAt. */
+export async function commitDriveList(
+  token: string,
+  link: DriveLink,
+  local: ListDocument,
+  base: string | null,
+): Promise<{ document: ListDocument; base: string }> {
+  const driveText = await downloadDriveText(token, link.id)
+  const remote = parseListDocument(driveText)
+  if (!remote) throw new Error("invalid")
+  let next = local
+  if (base !== null && driveText !== base) {
+    const baseDoc = parseListDocument(base) ?? emptyListDocument()
+    next = mergeListDocuments(baseDoc, local, remote)
+  } else if (base === null && serializeList({ ...remote, updatedAt: "" }) !== serializeList({ ...local, updatedAt: "" })) {
+    next = mergeListDocuments(emptyListDocument(), local, remote)
+  }
+  next = withUpdatedAt(next)
+  await uploadDriveFile(token, link.id, next)
+  return { document: next, base: serializeList(next) }
 }
 
 const SIGN_IN_ERRORS = new Set([
@@ -169,6 +199,10 @@ export function driveTokenFresh(): boolean {
   return cachedToken.expiresAt - Date.now() > TOKEN_REFRESH_MS
 }
 
+export function hasDriveSession(): boolean {
+  return readSession() !== null
+}
+
 export function clearDriveToken() {
   const value = currentDriveToken()
   const session = readSession()
@@ -197,13 +231,19 @@ export async function ensureDriveToken(retry = false): Promise<string | null> {
     try {
       return await requestDriveToken("")
     } catch (error) {
-      if (driveNeedsSignIn(error)) silentBlockedUntil = Date.now() + SILENT_COOLDOWN_MS
+      if (isFatalAuthError(error)) {
+        silentBlockedUntil = Date.now() + SILENT_COOLDOWN_MS
+      }
       return currentDriveToken()
     } finally {
       renewPromise = null
     }
   })()
   return renewPromise
+}
+
+function isFatalAuthError(error: unknown): boolean {
+  return error instanceof Error && (error.message === "auth" || error.message === "forbidden")
 }
 
 function rememberToken(token: CachedToken) {
@@ -298,8 +338,10 @@ async function requestAuthWorkerToken(interactive: boolean): Promise<string> {
     try {
       return await fetchWorkerAccessToken(session)
     } catch (error) {
-      forgetSession()
+      // Keep the refresh session on network blips / timeouts; only drop it when the Worker says auth is dead.
+      if (isFatalAuthError(error)) forgetSession()
       if (!interactive) throw error
+      if (!isFatalAuthError(error)) throw error
     }
   }
   if (!interactive) throw new Error("auth")
@@ -310,13 +352,20 @@ async function requestAuthWorkerToken(interactive: boolean): Promise<string> {
 }
 
 async function fetchWorkerAccessToken(session: string): Promise<string> {
-  const response = await fetch(`${authUrl()}/auth/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session }),
-  })
+  let response: Response
+  try {
+    response = await fetch(`${authUrl()}/auth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session }),
+    })
+  } catch {
+    throw new Error("network")
+  }
   const data = (await response.json().catch(() => null)) as { access_token?: string; expires_in?: number; error?: string } | null
-  if (!response.ok || !data?.access_token) throw new Error(data?.error === "origin" ? "forbidden" : "auth")
+  if (response.status === 401 || data?.error === "auth") throw new Error("auth")
+  if (data?.error === "origin") throw new Error("forbidden")
+  if (!response.ok || !data?.access_token) throw new Error(response.ok ? "auth" : "network")
   rememberToken({ value: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 - 60_000 })
   return data.access_token
 }
@@ -388,7 +437,7 @@ function forgetSession() {
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error("auth")), ms)
+    const timer = window.setTimeout(() => reject(new Error("timeout")), ms)
     promise.then(
       (value) => {
         window.clearTimeout(timer)
@@ -460,10 +509,11 @@ export async function openDriveList(
     if (currentDoc && !hasItems(currentDoc) && hasItems(document)) {
       return { kind: "opened", link: resolved, document, base: driveText }
     }
-    await uploadDriveFile(token, resolved.id, current)
+    const committed = await commitDriveList(token, resolved, current, base)
+    return { kind: "in-sync", link: resolved, base: committed.base }
   }
-  if (decision === "same" || decision === "upload") {
-    return { kind: "in-sync", link: resolved, base: decision === "upload" ? currentText : driveText }
+  if (decision === "same") {
+    return { kind: "in-sync", link: resolved, base: driveText }
   }
   if (decision === "download") return { kind: "opened", link: resolved, document, base: driveText }
   return { kind: "conflict", link: resolved, document, driveText }

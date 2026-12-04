@@ -89,22 +89,6 @@ export function sameDailyLog(a: DailyLog, b: DailyLog): boolean {
   return true
 }
 
-export function mergeDailyLogs(primary: DailyLog, secondary: DailyLog): DailyLog {
-  const next: DailyLog = { ...primary }
-  for (const [key, value] of Object.entries(secondary)) {
-    const current = next[key]
-    if (!current) {
-      next[key] = value
-      continue
-    }
-    next[key] = {
-      due: Math.max(current.due, value.due),
-      done: Math.max(current.done, value.done),
-    }
-  }
-  return next
-}
-
 /** One-time read of the old device-local log, then remove it. */
 export function takeLegacyDailyLog(): DailyLog {
   try {

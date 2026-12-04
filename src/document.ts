@@ -8,14 +8,47 @@ export type ListDocument = {
   todos: Todo[]
   tags: string[]
   dailyLog: DailyLog
+  updatedAt: string
 }
 
 export function emptyListDocument(): ListDocument {
-  return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {} }
+  return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {}, updatedAt: "" }
 }
 
 export function listHasData(doc: ListDocument): boolean {
   return doc.dailies.length > 0 || doc.todos.length > 0
+}
+
+export function withUpdatedAt(doc: ListDocument, when = new Date()): ListDocument {
+  return { ...doc, updatedAt: when.toISOString() }
+}
+
+/** Three-way merge so concurrent edits on different devices keep both sides' changes. */
+export function mergeListDocuments(base: ListDocument, local: ListDocument, remote: ListDocument): ListDocument {
+  return {
+    version: 1,
+    dailies: mergeById(base.dailies, local.dailies, remote.dailies),
+    todos: mergeById(base.todos, local.todos, remote.todos),
+    tags: uniqueTags([...remote.tags, ...local.tags]),
+    dailyLog: mergeDailyLogs(local.dailyLog, remote.dailyLog),
+    updatedAt: newerStamp(local.updatedAt, remote.updatedAt),
+  }
+}
+
+export function mergeDailyLogs(primary: DailyLog, secondary: DailyLog): DailyLog {
+  const next: DailyLog = { ...primary }
+  for (const [key, value] of Object.entries(secondary)) {
+    const current = next[key]
+    if (!current) {
+      next[key] = value
+      continue
+    }
+    next[key] = {
+      due: Math.max(current.due, value.due),
+      done: Math.max(current.done, value.done),
+    }
+  }
+  return next
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -28,6 +61,7 @@ export function serializeList(doc: ListDocument): string {
       todos: doc.todos,
       tags: doc.tags,
       dailyLog: doc.dailyLog ?? {},
+      updatedAt: doc.updatedAt ?? "",
     },
     null,
     2,
@@ -35,7 +69,7 @@ export function serializeList(doc: ListDocument): string {
 }
 
 export function parseListDocument(text: string): ListDocument | null {
-  if (text.trim() === "") return { version: 1, dailies: [], todos: [], tags: [], dailyLog: {} }
+  if (text.trim() === "") return emptyListDocument()
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -57,7 +91,51 @@ export function parseListDocument(text: string): ListDocument | null {
     todos.push(todo)
   }
   const tags = uniqueTags([parseTagList(data.tags), dailies.flatMap((item) => item.tags ?? []), todos.flatMap((item) => item.tags ?? [])].flat())
-  return { version: 1, dailies, todos, tags, dailyLog: parseDailyLog(data.dailyLog) }
+  const updatedAt = typeof data.updatedAt === "string" ? data.updatedAt : ""
+  return { version: 1, dailies, todos, tags, dailyLog: parseDailyLog(data.dailyLog), updatedAt }
+}
+
+function mergeById<T extends { id: string }>(base: T[], local: T[], remote: T[]): T[] {
+  const baseMap = indexById(base)
+  const localMap = indexById(local)
+  const remoteMap = indexById(remote)
+  const ids = new Set([...baseMap.keys(), ...localMap.keys(), ...remoteMap.keys()])
+  const merged: T[] = []
+  for (const id of ids) {
+    const baseItem = baseMap.get(id)
+    const localItem = localMap.get(id)
+    const remoteItem = remoteMap.get(id)
+    if (localItem && remoteItem) {
+      if (stableEqual(localItem, remoteItem) || !baseItem || stableEqual(baseItem, remoteItem)) merged.push(localItem)
+      else if (stableEqual(baseItem, localItem)) merged.push(remoteItem)
+      else merged.push(localItem)
+      continue
+    }
+    if (localItem && !remoteItem) {
+      if (!baseItem || !stableEqual(baseItem, localItem)) merged.push(localItem)
+      continue
+    }
+    if (!localItem && remoteItem) {
+      if (!baseItem || !stableEqual(baseItem, remoteItem)) merged.push(remoteItem)
+    }
+  }
+  return merged
+}
+
+function indexById<T extends { id: string }>(items: T[]): Map<string, T> {
+  const map = new Map<string, T>()
+  for (const item of items) map.set(item.id, item)
+  return map
+}
+
+function stableEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function newerStamp(left: string, right: string): string {
+  if (!left) return right
+  if (!right) return left
+  return left >= right ? left : right
 }
 
 export function parseDailyLog(value: unknown): DailyLog {
