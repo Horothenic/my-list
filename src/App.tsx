@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { flushSync } from "react-dom"
-import { emptyListDocument, listHasData, parseListDocument, serializeList, type DailyLog, type ListDocument } from "./document"
+import {
+  emptyListDocument,
+  listHasData,
+  mergeDailyLogs,
+  parseListDocument,
+  serializeList,
+  type DailyLog,
+  type ListDocument,
+} from "./document"
 import {
   claimDriveSessionFromUrl,
   clearDriveToken,
+  commitDriveList,
   currentDriveToken,
   driveConfigured,
   driveNeedsSignIn,
@@ -11,10 +20,10 @@ import {
   driveTokenFresh,
   driveTokenForSave,
   ensureDriveToken,
+  hasDriveSession,
   loadGoogleIdentity,
   openDriveList,
   requestDriveToken,
-  uploadDriveFile,
   type DriveSync,
 } from "./drive"
 import { Editor, type Draft } from "./Editor"
@@ -67,7 +76,6 @@ import {
 import {
   dailyBoardStats,
   dailyDueCounts,
-  mergeDailyLogs,
   takeLegacyDailyLog,
   todoDueRamp,
   todosInDueBand,
@@ -232,6 +240,7 @@ export function App() {
   const tagsRef = useRef(tags)
   const dailyLogRef = useRef(dailyLog)
   const todayRef = useRef(today)
+  const updatedAtRef = useRef("")
   dailiesRef.current = dailies
   todosRef.current = todos
   tagsRef.current = tags
@@ -312,6 +321,7 @@ export function App() {
       todos: todosRef.current.filter((item) => todoStillKept(item, day)),
       tags: tagsRef.current,
       dailyLog: dailyLogRef.current,
+      updatedAt: updatedAtRef.current,
     }
   }
 
@@ -353,7 +363,7 @@ export function App() {
       if (sourceRef.current === "drive") {
         const token = await ensureDriveToken(retrySignIn)
         if (!token || sourceRef.current !== "drive" || editorRef.current) {
-          if (sourceRef.current === "drive" && !token && retrySignIn) {
+          if (sourceRef.current === "drive" && !token && retrySignIn && !hasDriveSession()) {
             setDriveSignedIn(false)
             setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
           }
@@ -383,11 +393,15 @@ export function App() {
       showDocument(fresh.document)
     } catch (error) {
       if (sourceRef.current === "drive" && driveNeedsSignIn(error)) {
-        clearDriveToken()
-        setDriveSignedIn(false)
-        if (retrySignIn || manual) setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
-      } else if ((manual || retrySignIn) && sourceRef.current === "drive" && currentDriveToken()) {
-        setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not update from Google Drive.") })
+        if (!hasDriveSession()) {
+          clearDriveToken()
+          setDriveSignedIn(false)
+          if (retrySignIn || manual) setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+        } else if (manual) {
+          setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+        }
+      } else if ((manual || retrySignIn) && sourceRef.current === "drive" && (currentDriveToken() || hasDriveSession())) {
+        if (manual) setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not update from Google Drive.") })
       } else if (manual && sourceRef.current === "local") {
         setStorageNote("Could not update the list.")
       }
@@ -426,6 +440,7 @@ export function App() {
       todos: sampleTodos.filter((item) => todoStillKept(item, today)),
       tags: [],
       dailyLog: {},
+      updatedAt: "",
     }
     claimDriveSessionFromUrl()
     if (driveConfigured()) void loadGoogleIdentity().catch(() => undefined)
@@ -454,7 +469,9 @@ export function App() {
           if (cancel || connectGen.current !== gen) return
           if (!token) {
             setDriveSignedIn(false)
-            setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+            if (!hasDriveSession()) {
+              setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+            }
             return
           }
           setDriveSignedIn(true)
@@ -472,8 +489,13 @@ export function App() {
           }
         } catch (error) {
           if (cancel || connectGen.current !== gen) return
-          if (driveNeedsSignIn(error) || !currentDriveToken()) {
+          if (driveNeedsSignIn(error) && !hasDriveSession()) {
             clearDriveToken()
+            setDriveSignedIn(false)
+            setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
+            return
+          }
+          if (driveNeedsSignIn(error)) {
             setDriveSignedIn(false)
             setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to update this list." })
             return
@@ -503,6 +525,7 @@ export function App() {
       todos: todos.filter((item) => todoStillKept(item, today)),
       tags,
       dailyLog,
+      updatedAt: updatedAtRef.current,
     }
     const text = serializeList(doc)
     if (text === lastSent.current) return
@@ -514,7 +537,6 @@ export function App() {
           while (connectingRef.current) await new Promise((resolve) => window.setTimeout(resolve, 40))
           if (saveGen.current !== gen) return
           const latest = listDocument()
-          const latestText = serializeList(latest)
           try {
             if (sourceRef.current === "drive") {
               if (conflictRef.current) {
@@ -526,16 +548,25 @@ export function App() {
               const link = driveFileRef.current
               if (!token || !link) {
                 await saveVisible(latest)
-                setDriveSignedIn(false)
-                setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to save this list." })
+                if (!hasDriveSession()) {
+                  setDriveSignedIn(false)
+                  setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to save this list." })
+                }
                 return
               }
-              await uploadDriveFile(token, link.id, latest)
+              const committed = await commitDriveList(token, link, latest, driveBaseRef.current)
               if (saveGen.current !== gen || sourceRef.current !== "drive") return
-              driveBaseRef.current = latestText
-              await saveDriveSynced(latest, link, latestText)
+              driveBaseRef.current = committed.base
+              updatedAtRef.current = committed.document.updatedAt
+              const localComparable = serializeList({ ...latest, updatedAt: "" })
+              const mergedComparable = serializeList({ ...committed.document, updatedAt: "" })
+              if (localComparable !== mergedComparable) showDocument(committed.document)
+              await saveDriveSynced(committed.document, link, committed.base)
+              lastSent.current = committed.base
               setDriveBanner(null)
               setDriveSignedIn(true)
+              rememberEmptyList(committed.document.dailies.length === 0 && committed.document.todos.length === 0)
+              return
             } else {
               const result = await persistLocal(latest)
               if (saveGen.current !== gen || sourceRef.current !== "local") return
@@ -543,14 +574,18 @@ export function App() {
               setNeedsPermission(result.needsPermission)
               setStorageNote(null)
             }
-            if (saveGen.current === gen) lastSent.current = latestText
+            if (saveGen.current === gen) lastSent.current = serializeList(latest)
             rememberEmptyList(latest.dailies.length === 0 && latest.todos.length === 0)
           } catch (error) {
             if (sourceRef.current === "drive") {
               await saveVisible(latest).catch(() => undefined)
               if (driveNeedsSignIn(error)) {
-                setDriveSignedIn(false)
-                setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to save this list." })
+                if (!hasDriveSession()) {
+                  setDriveSignedIn(false)
+                  setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to save this list." })
+                } else {
+                  setDriveBanner({ kind: "signin", message: "Sign in to Google Drive to save this list." })
+                }
               } else {
                 setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not save to Google Drive.") })
               }
@@ -692,6 +727,7 @@ export function App() {
     todosRef.current = nextTodos
     tagsRef.current = nextTags
     dailyLogRef.current = nextLog
+    updatedAtRef.current = doc.updatedAt ?? ""
     setDailies(doc.dailies)
     setTodos(nextTodos)
     setTags(nextTags)
@@ -811,15 +847,16 @@ export function App() {
       const token = currentDriveToken() ?? (await requestDriveToken("select_account"))
       setDriveSignedIn(true)
       const doc = listDocument()
-      await uploadDriveFile(token, link.id, doc)
-      const base = serializeList(doc)
+      const committed = await commitDriveList(token, link, doc, driveBaseRef.current)
       saveGen.current += 1
-      driveBaseRef.current = base
-      lastSent.current = base
+      driveBaseRef.current = committed.base
+      lastSent.current = committed.base
+      updatedAtRef.current = committed.document.updatedAt
       conflictRef.current = false
       pendingDriveDoc.current = null
+      showDocument(committed.document)
       setDriveBanner(null)
-      await saveDriveSynced(doc, link, base)
+      await saveDriveSynced(committed.document, link, committed.base)
     } catch (error) {
       if (!driveSignInCancelled(error)) setDriveBanner({ kind: "error", message: driveErrorMessage(error, "Could not save to Google Drive.") })
     }
@@ -1243,7 +1280,7 @@ export function App() {
 
   async function saveAsFile() {
     setStorageNote(null)
-    const doc: ListDocument = { version: 1, dailies, todos, tags, dailyLog }
+    const doc: ListDocument = { version: 1, dailies, todos, tags, dailyLog, updatedAt: updatedAtRef.current }
     try {
       if (!filePickerAvailable()) {
         downloadList(doc, fileName)
