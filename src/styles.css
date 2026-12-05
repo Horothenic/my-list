@@ -507,8 +507,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 }
 
 .board-copy {
-  flex: 1 1 7.5rem;
-  min-width: 7.5rem;
+  flex: 1 1 6.75rem;
+  min-width: 6.75rem;
 }
 
 .board-copy strong {
@@ -534,7 +534,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 5px;
-  width: min(168px, 42vw);
+  width: min(196px, 48vw);
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -1118,8 +1118,7 @@ button.item {
     color: var(--bg);
   }
   .daily-board { padding: 12px 14px; gap: 10px; }
-  .board-days { width: min(140px, 38vw); gap: 4px; }
-  .board-day i { height: 24px; }
+  .board-days { width: min(176px, 46vw); }
   .todo-board .board-ramp { padding: 12px 14px; }
   .phone-bar {
     display: flex;
