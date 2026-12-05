@@ -507,12 +507,13 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 }
 
 .board-copy {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 6.75rem;
+  min-width: 6.75rem;
 }
 
 .board-copy strong {
   display: block;
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -522,7 +523,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 
 .board-copy span {
   display: block;
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
@@ -533,8 +534,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 5px;
-  width: min(220px, 52vw);
-  flex: none;
+  width: min(196px, 48vw);
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .board-day {
@@ -547,7 +549,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 
 .board-day span {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-soft);
   line-height: 1;
 }
 
@@ -1115,7 +1117,8 @@ button.item {
     background: var(--muted);
     color: var(--bg);
   }
-  .daily-board { padding: 12px 14px; }
+  .daily-board { padding: 12px 14px; gap: 10px; }
+  .board-days { width: min(176px, 46vw); }
   .todo-board .board-ramp { padding: 12px 14px; }
   .phone-bar {
     display: flex;
