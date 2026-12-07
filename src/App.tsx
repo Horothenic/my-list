@@ -2032,20 +2032,13 @@ function RefreshIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path
-        d="M18.4 15.2A6.8 6.8 0 1 1 8.6 7.2"
+        d="M17.8 15A6.6 6.6 0 1 1 9.4 7.2"
         fill="none"
         stroke="currentColor"
         strokeWidth="2.75"
         strokeLinecap="round"
       />
-      <path
-        d="M19.1 4.1v3.6h-3.6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <path d="M14.2 4.6 19.4 7.4 14.2 10.2Z" fill="currentColor" />
     </svg>
   )
 }
