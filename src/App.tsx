@@ -2032,13 +2032,37 @@ function RefreshIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path
-        d="M17.8 15A6.6 6.6 0 1 1 9.4 7.2"
+        d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2.75"
+        strokeWidth="2.25"
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <path d="M14.2 4.6 19.4 7.4 14.2 10.2Z" fill="currentColor" />
+      <path
+        d="M21 3v5h-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 16H3v5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }
