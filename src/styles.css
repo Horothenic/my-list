@@ -146,6 +146,22 @@ button { font: inherit; color: inherit; }
   color: var(--text);
 }
 
+.menu-btn.icon-btn.busy {
+  color: var(--text);
+}
+
+.menu-btn.icon-btn.busy svg {
+  animation: refresh-spin 0.8s linear infinite;
+}
+
+@keyframes refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-btn.icon-btn.busy svg { animation: none; }
+}
+
 .menu.filters-menu {
   position: fixed;
   z-index: 12;
