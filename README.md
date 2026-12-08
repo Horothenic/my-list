@@ -20,7 +20,7 @@ Drive is optional. Local file stays the source until you sign in. The app uses t
 Google's browser tokens last about an hour. The free Cloudflare Worker in `worker/` keeps a refresh token so the phone can wake up and sync without signing in again.
 
 1. In Google Cloud Console, enable the Google Drive API.
-2. Set up the OAuth consent screen. While it is in testing, add your Google account as a test user.
+2. Set up the OAuth consent screen. While it is in **Testing**, add your Google account as a test user — and know that Google **expires refresh tokens after 7 days** in Testing. Publish the app (Production) when you want stay-signed-in to last months.
 3. Create an OAuth client ID of type **Web application**.
 4. Add these authorized JavaScript origins:
    - `http://127.0.0.1:5173`
