@@ -442,9 +442,10 @@ export function App() {
       dailyLog: {},
       updatedAt: "",
     }
-    claimDriveSessionFromUrl()
     if (driveConfigured()) void loadGoogleIdentity().catch(() => undefined)
-    loadLocal(fallback)
+    void claimDriveSessionFromUrl()
+      .catch(() => undefined)
+      .then(() => loadLocal(fallback))
       .then(async (snapshot) => {
         if (cancel) return
         sourceRef.current = snapshot.source
