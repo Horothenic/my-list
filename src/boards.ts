@@ -1,5 +1,5 @@
 import { parseDailyLog, type DailyLog } from "./document"
-import { addDays, parseIso, scheduledOn, todoStillKept, type Daily, type Todo } from "./model"
+import { addDays, dailyDoneFor, parseIso, scheduledOn, todoStillKept, type Daily, type Todo } from "./model"
 
 export const LOG_KEEP_DAYS = 60
 const LEGACY_LOG_KEY = "my-list-daily-log"
@@ -34,7 +34,7 @@ type DayEntry = { due: number; done: number }
 
 export function dailyDueCounts(items: Daily[], today: string): { due: number; done: number; open: number } {
   const dueItems = items.filter((item) => scheduledOn(item.schedule, today))
-  const done = dueItems.filter((item) => item.doneOn === today).length
+  const done = dueItems.filter((item) => dailyDoneFor(item, today)).length
   const due = dueItems.length
   return { due, done, open: due - done }
 }

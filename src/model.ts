@@ -110,6 +110,27 @@ export function scheduledOn(schedule: DailySchedule, today: string): boolean {
   return Math.floor((date.getDate() - 1) / 7) + 1 === schedule.week
 }
 
+/** Most recent day this schedule was due on or before `today`. */
+export function lastScheduledOnOrBefore(schedule: DailySchedule, today: string): string | null {
+  let cursor = today
+  for (let step = 0; step < 400; step += 1) {
+    if (scheduledOn(schedule, cursor)) return cursor
+    cursor = addDays(cursor, -1)
+  }
+  return null
+}
+
+/**
+ * Whether a daily stays complete for its current schedule period.
+ * Every-day still means “done today”; weekdays/monthlies stay done until the next due day.
+ */
+export function dailyDoneFor(item: Daily, today: string): boolean {
+  if (item.doneOn === null || item.doneOn > today) return false
+  const lastDue = lastScheduledOnOrBefore(item.schedule, today)
+  if (!lastDue) return false
+  return item.doneOn >= lastDue
+}
+
 function ordinal(day: number): string {
   const teen = day % 100
   if (teen >= 11 && teen <= 13) return `${day}th`
@@ -164,7 +185,7 @@ function rgb(color: string): Rgb {
 
 export function visibleDailies(items: Daily[], filter: DailyFilter, today: string): Daily[] {
   if (filter === "all") return items
-  return items.filter((item) => item.doneOn !== today && scheduledOn(item.schedule, today))
+  return items.filter((item) => scheduledOn(item.schedule, today) && !dailyDoneFor(item, today))
 }
 
 /** A finished todo stays through the 7th day after it was completed, then it is removed. */

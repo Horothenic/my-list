@@ -49,6 +49,7 @@ import {
   rememberEmptyList,
 } from "./localStore"
 import {
+  dailyDoneFor,
   dailyFilterLabel,
   dueMarker,
   formatMonthDay,
@@ -1027,25 +1028,25 @@ export function App() {
   function toggleDaily(id: string, silent = false) {
     const item = dailies.find((entry) => entry.id === id)
     if (!item) return
-    const completing = item.doneOn !== today
+    const completing = !dailyDoneFor(item, today)
     const apply = () => {
       setDailies((items) =>
         items.map((entry) =>
-          entry.id === id ? { ...entry, doneOn: entry.doneOn === today ? null : today } : entry,
+          entry.id === id ? { ...entry, doneOn: dailyDoneFor(entry, today) ? null : today } : entry,
         ),
       )
     }
     const leaves = completing && dailyFilter !== "all"
     if (!silent && leaves && motionOk()) {
       playExit(id, dailiesRowsRef.current, apply)
-      showNote("dailies", "Done for today", item.title, () => {
+      showNote("dailies", "Completed", item.title, () => {
         if (!cancelExit(id)) settleRows(dailiesRowsRef.current, () => toggleDaily(id, true))
       })
       return
     }
     if (!silent && !completing && dailyFilter !== "all" && motionOk()) settleRows(dailiesRowsRef.current, apply)
     else apply()
-    if (!silent) showNote("dailies", completing ? "Done for today" : "Marked open", item.title, () => toggleDaily(id, true))
+    if (!silent) showNote("dailies", completing ? "Completed" : "Marked open", item.title, () => toggleDaily(id, true))
   }
 
   function toggleTodo(id: string, silent = false) {
@@ -1650,12 +1651,12 @@ export function App() {
               <li key={item.id} data-id={item.id} className={leaving[item.id] ? "leaving" : undefined}>
                 <button
                   type="button"
-                  className={item.doneOn === today || leaving[item.id] ? "check on" : "check"}
-                  aria-pressed={item.doneOn === today || leaving[item.id] === true}
-                  aria-label={item.doneOn === today ? `Mark ${item.title} not done` : `Mark ${item.title} done`}
+                  className={dailyDoneFor(item, today) || leaving[item.id] ? "check on" : "check"}
+                  aria-pressed={dailyDoneFor(item, today) || leaving[item.id] === true}
+                  aria-label={dailyDoneFor(item, today) ? `Mark ${item.title} not done` : `Mark ${item.title} done`}
                   onClick={() => toggleDaily(item.id)}
                 >
-                  {(item.doneOn === today || leaving[item.id]) && <CheckMark />}
+                  {(dailyDoneFor(item, today) || leaving[item.id]) && <CheckMark />}
                 </button>
                 <div className="item-body">
                   <button type="button" className="item" onClick={() => openDaily(item)}>
