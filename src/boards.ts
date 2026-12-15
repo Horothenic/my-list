@@ -10,6 +10,7 @@ export type WeekDayBar = {
   iso: string
   label: string
   fill: DayFill
+  isToday: boolean
 }
 
 export type DailyBoardStats = {
@@ -119,11 +120,12 @@ export function takeLegacyDailyLog(): DailyLog {
 
 function weekBars(today: string, live: DayEntry, log: DailyLog): WeekDayBar[] {
   return weekDayIsos(today).map(({ iso, label }) => {
-    const entry = iso === today ? live : log[iso]
-    if (!entry || entry.due <= 0) return { iso, label, fill: "none" }
-    if (entry.done >= entry.due) return { iso, label, fill: "full" }
-    if (entry.done > 0) return { iso, label, fill: "mid" }
-    return { iso, label, fill: "empty" }
+    const isToday = iso === today
+    const entry = isToday ? live : log[iso]
+    if (!entry || entry.due <= 0) return { iso, label, fill: "none", isToday }
+    if (entry.done >= entry.due) return { iso, label, fill: "full", isToday }
+    if (entry.done > 0) return { iso, label, fill: "mid", isToday }
+    return { iso, label, fill: "empty", isToday }
   })
 }
 

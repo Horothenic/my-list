@@ -50,7 +50,7 @@ export function TodoBoard({
 
 function DayBar({ day }: { day: WeekDayBar }) {
   return (
-    <div className="board-day">
+    <div className={day.isToday ? "board-day today" : "board-day"}>
       <i className={day.fill === "none" ? undefined : day.fill} />
       <span>{day.label}</span>
     </div>

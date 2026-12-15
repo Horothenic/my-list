@@ -580,6 +580,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 .board-day i.full { background: var(--ok); }
 .board-day i.mid { background: color-mix(in srgb, var(--ok) 45%, var(--line)); }
 .board-day i.empty { background: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+/* Today with open due items: soft gray, not overdue red (uses theme --muted/--line, incl. custom). */
+.board-day.today i.empty {
+  background: color-mix(in srgb, var(--muted) 50%, var(--line));
+}
 
 .todo-board .board-ramp {
   display: grid;
