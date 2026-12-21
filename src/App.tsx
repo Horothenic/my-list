@@ -359,7 +359,8 @@ export function App() {
     // A failed Drive sign-in leaves local edits unsaved. Still pull so the page can catch up after sleep.
     if (dirty && !manual && (sourceRef.current !== "drive" || currentDriveToken())) return
     refreshingRef.current = true
-    if (manual) setRefreshing(true)
+    setRefreshing(true)
+    const startedAt = performance.now()
     try {
       if (sourceRef.current === "drive") {
         const token = await ensureDriveToken(retrySignIn)
@@ -407,11 +408,13 @@ export function App() {
         setStorageNote("Could not update the list.")
       }
     } finally {
+      // Keep the busy state visible long enough that taps feel acknowledged on phones.
+      const minMs = manual ? 480 : 320
+      const wait = Math.max(0, minMs - (performance.now() - startedAt))
+      if (wait > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
       refreshingRef.current = false
-      if (manual) {
-        setRefreshing(false)
-        setPullPane(null)
-      }
+      setRefreshing(false)
+      if (manual) setPullPane(null)
     }
   }
   refreshFromSourceRef.current = refreshFromSource
@@ -1358,7 +1361,7 @@ export function App() {
   }
 
   function beginPull(which: Pane, id: number, y: number, scrollTop: number) {
-    if (scrollTop > 2) return
+    if (refreshingRef.current || scrollTop > 2) return
     pullRef.current = { pane: which, id, y, pulling: false }
   }
 
@@ -1509,7 +1512,7 @@ export function App() {
       : "Saved in this browser until you choose a file."
 
   return (
-    <div className="app" data-pane={pane}>
+    <div className="app" data-pane={pane} aria-busy={refreshing || undefined}>
       <header className="toolbar">
         <Logo />
         <span className="name">My List</span>
@@ -1873,6 +1876,20 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+      {refreshing && (
+        <div
+          className="refresh-lock"
+          aria-hidden="true"
+          onPointerDown={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+        />
       )}
     </div>
   )
