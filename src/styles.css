@@ -146,7 +146,9 @@ button { font: inherit; color: inherit; }
   color: var(--text);
 }
 
-.menu-btn.icon-btn.busy {
+.menu-btn.icon-btn.busy,
+.menu-btn.icon-btn.busy:disabled {
+  opacity: 1;
   color: var(--text);
 }
 
@@ -160,6 +162,16 @@ button { font: inherit; color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   .menu-btn.icon-btn.busy svg { animation: none; }
+}
+
+/* Blocks taps while a sync is in flight — transparent, above chrome, below modal dialogs. */
+.refresh-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  cursor: wait;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .menu.filters-menu {
