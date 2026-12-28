@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react"
 import { flushSync } from "react-dom"
 import {
   emptyListDocument,
@@ -231,10 +231,6 @@ export function App() {
   const refreshingRef = useRef(false)
   const refreshFromSourceRef = useRef<(manual: boolean, retrySignIn?: boolean) => Promise<void>>(async () => {})
   const editorRef = useRef<Draft | null>(null)
-  const pullRef = useRef<{ pane: Pane; id: number; y: number; pulling: boolean } | null>(null)
-  const suppressClickRef = useRef(false)
-  const [pull, setPull] = useState(0)
-  const [pullPane, setPullPane] = useState<Pane | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const dailiesRef = useRef(dailies)
   const todosRef = useRef(todos)
@@ -414,7 +410,6 @@ export function App() {
       if (wait > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
       refreshingRef.current = false
       setRefreshing(false)
-      if (manual) setPullPane(null)
     }
   }
   refreshFromSourceRef.current = refreshFromSource
@@ -1360,140 +1355,6 @@ export function App() {
     editorPopup.finish()
   }
 
-  function beginPull(which: Pane, id: number, y: number, scrollTop: number) {
-    if (refreshingRef.current || scrollTop > 2) return
-    pullRef.current = { pane: which, id, y, pulling: false }
-  }
-
-  function dragPull(id: number, y: number, scrollTop: number, list: HTMLUListElement, pointerId?: number) {
-    const pullState = pullRef.current
-    if (!pullState || pullState.id !== id) return false
-    if (scrollTop > 2 && !pullState.pulling) {
-      pullRef.current = null
-      setPull(0)
-      setPullPane(null)
-      return false
-    }
-    const distance = y - pullState.y
-    if (distance < 8) return false
-    if (!pullState.pulling) {
-      pullState.pulling = true
-      const active = document.activeElement
-      if (active instanceof HTMLElement) active.blur()
-      if (pointerId !== undefined) {
-        try {
-          list.setPointerCapture(pointerId)
-        } catch {
-          /* The pointer can already be gone. The gesture still finishes on pointerup. */
-        }
-      }
-      setPullPane(pullState.pane)
-    }
-    setPull(Math.min(72, distance))
-    return true
-  }
-
-  function finishPull(id: number, y: number) {
-    const pullState = pullRef.current
-    if (!pullState || pullState.id !== id) return
-    pullRef.current = null
-    const distance = y - pullState.y
-    if (pullState.pulling) {
-      suppressClickRef.current = true
-      window.setTimeout(() => {
-        suppressClickRef.current = false
-      }, 400)
-    }
-    setPull(0)
-    if (pullState.pulling && distance >= 48) {
-      setPullPane(pullState.pane)
-      void refreshFromSourceRef.current(true)
-      return
-    }
-    setPullPane(null)
-  }
-
-  function startPull(which: Pane, event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.pointerType === "touch" || event.button !== 0) return
-    beginPull(which, event.pointerId, event.clientY, event.currentTarget.scrollTop)
-  }
-
-  function movePull(event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.pointerType === "touch") return
-    dragPull(event.pointerId, event.clientY, event.currentTarget.scrollTop, event.currentTarget, event.pointerId)
-  }
-
-  function endPull(event: ReactPointerEvent<HTMLUListElement>) {
-    if (event.pointerType === "touch") return
-    finishPull(event.pointerId, event.clientY)
-  }
-
-  const pullGesture = useRef({
-    begin: beginPull,
-    drag: dragPull,
-    finish: finishPull,
-  })
-  pullGesture.current = { begin: beginPull, drag: dragPull, finish: finishPull }
-
-  useEffect(() => {
-    if (!loaded) return
-    const cleanups: Array<() => void> = []
-    const bind = (list: HTMLUListElement | null, which: Pane) => {
-      if (!list) return
-      const onStart = (event: TouchEvent) => {
-        if (event.touches.length !== 1) return
-        pullGesture.current.begin(which, event.touches[0].identifier, event.touches[0].clientY, list.scrollTop)
-      }
-      const onMove = (event: TouchEvent) => {
-        const pullState = pullRef.current
-        if (!pullState || pullState.pane !== which || event.touches.length !== 1) return
-        const touch = event.touches[0]
-        if (touch.identifier !== pullState.id) return
-        if (pullGesture.current.drag(touch.identifier, touch.clientY, list.scrollTop, list)) event.preventDefault()
-      }
-      const onEnd = (event: TouchEvent) => {
-        const pullState = pullRef.current
-        if (!pullState || pullState.pane !== which) return
-        const touch = event.changedTouches[0]
-        if (!touch || touch.identifier !== pullState.id) return
-        pullGesture.current.finish(touch.identifier, touch.clientY)
-      }
-      list.addEventListener("touchstart", onStart, { passive: true })
-      list.addEventListener("touchmove", onMove, { passive: false })
-      list.addEventListener("touchend", onEnd)
-      list.addEventListener("touchcancel", onEnd)
-      cleanups.push(() => {
-        list.removeEventListener("touchstart", onStart)
-        list.removeEventListener("touchmove", onMove)
-        list.removeEventListener("touchend", onEnd)
-        list.removeEventListener("touchcancel", onEnd)
-      })
-    }
-    bind(dailiesRowsRef.current, "dailies")
-    bind(todosRowsRef.current, "todos")
-    return () => {
-      for (const cleanup of cleanups) cleanup()
-    }
-  }, [loaded, pane])
-
-  function ignorePullClick(event: ReactMouseEvent) {
-    if (!suppressClickRef.current) return
-    suppressClickRef.current = false
-    event.preventDefault()
-    event.stopPropagation()
-  }
-
-  function refreshBar(which: Pane) {
-    const active = pullPane === which && (pull > 0 || refreshing)
-    if (!active) return null
-    const label = refreshing ? "Updating…" : pull >= 48 ? "Release to update" : "Pull to update"
-    return (
-      <div className={refreshing || pull >= 48 ? "refresh ready" : "refresh"} style={{ height: refreshing ? 36 : Math.max(pull, 1) }} aria-live="polite">
-        <span>{label}</span>
-      </div>
-    )
-  }
-
   const markerColors = theme === "custom" ? { waiting: colors.waiting, today: colors.today, late: colors.late } : undefined
   const shownDailies = visibleDailies(dailies, dailyFilter, today).filter((item) => matchesTags(item, selectedTags))
   const shownTodos = (
@@ -1640,16 +1501,7 @@ export function App() {
             <h1>Dailies</h1>
           </div>
           <DailyBoard stats={dailiesBoard} />
-          {refreshBar("dailies")}
-          <ul
-            ref={dailiesRowsRef}
-            className="rows"
-            onPointerDown={(event) => startPull("dailies", event)}
-            onPointerMove={movePull}
-            onPointerUp={endPull}
-            onPointerCancel={endPull}
-            onClickCapture={ignorePullClick}
-          >
+          <ul ref={dailiesRowsRef} className="rows">
             {shownDailies.map((item) => (
               <li key={item.id} data-id={item.id} className={leaving[item.id] ? "leaving" : undefined}>
                 <button
@@ -1707,16 +1559,7 @@ export function App() {
             <h1>Todos</h1>
           </div>
           <TodoBoard ramp={todosRamp} selected={todoDueBand} onSelect={selectTodoDueBand} />
-          {refreshBar("todos")}
-          <ul
-            ref={todosRowsRef}
-            className="rows"
-            onPointerDown={(event) => startPull("todos", event)}
-            onPointerMove={movePull}
-            onPointerUp={endPull}
-            onPointerCancel={endPull}
-            onClickCapture={ignorePullClick}
-          >
+          <ul ref={todosRowsRef} className="rows">
             {shownTodos.map((item) => {
               const marker = dueMarker(item.due, today, item.doneOn !== null, markerColors)
               return (
